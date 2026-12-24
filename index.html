@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MD3E App Finder</title>
+    <meta
+      name="description"
+      content="Discover the most feature-rich Android apps built with Material Design 3 Expressive and Material You, verified against FOSS, free ad-free, and Android 11+ compatibility filters."
+    />
+    <meta property="og:title" content="MD3E App Finder" />
+    <meta
+      property="og:description"
+      content="Discover the most feature-rich Android apps built with Material Design 3 Expressive and Material You, verified against FOSS, free ad-free, and Android 11+ compatibility filters."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..500&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          const saved = localStorage.getItem('md3e-theme');
+          if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[var(--surface)] text-[var(--on-surface)] antialiased selection:bg-[var(--primary-container)] selection:text-[var(--on-primary-container)]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

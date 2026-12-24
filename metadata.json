@@ -1,0 +1,6 @@
+{
+  "name": "MD3E App Finder",
+  "description": "Discover the most feature-rich Android apps built with Material Design 3 Expressive and Material You, verified against FOSS, free ad-free, and Android 11+ compatibility filters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

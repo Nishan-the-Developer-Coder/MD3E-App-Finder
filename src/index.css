@@ -1,0 +1,128 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  /* Material 3 Expressive Tonal Palette — Mineral Teal (60-30-10 discipline) */
+  --surface: #f5f9f8;
+  --surface-dim: #d6dbda;
+  --surface-container-lowest: #ffffff;
+  --surface-container-low: #eff4f3;
+  --surface-container: #e9f0ee;
+  --surface-container-high: #e3eae8;
+  --surface-container-highest: #dce4e2;
+
+  --on-surface: #171d1c;
+  --on-surface-variant: #3f4947;
+  --outline: #6f7977;
+  --outline-variant: #bec9c6;
+
+  --primary: #006a69;
+  --on-primary: #ffffff;
+  --primary-hover: #005554;
+  --primary-container: #9cf1ee;
+  --on-primary-container: #002020;
+
+  --secondary-container: #cce8e6;
+  --on-secondary-container: #05201f;
+
+  --tertiary: #4a6179;
+  --tertiary-container: #d2e4ff;
+  --on-tertiary-container: #031d32;
+
+  --positive-surface: #e3f3eb;
+  --positive-ink: #12563a;
+  --warning-surface: #f9efda;
+  --warning-ink: #6e4a06;
+  --danger-surface: #f8e5e4;
+  --danger-ink: #7d1f1d;
+}
+
+.dark {
+  --surface: #0e1514;
+  --surface-dim: #0e1514;
+  --surface-container-lowest: #090f0f;
+  --surface-container-low: #161d1c;
+  --surface-container: #1a2120;
+  --surface-container-high: #252b2a;
+  --surface-container-highest: #2f3635;
+
+  --on-surface: #dde4e2;
+  --on-surface-variant: #bec9c6;
+  --outline: #899391;
+  --outline-variant: #3f4947;
+
+  --primary: #80d5d2;
+  --on-primary: #003736;
+  --primary-hover: #9cf1ee;
+  --primary-container: #004f4f;
+  --on-primary-container: #9cf1ee;
+
+  --secondary-container: #324b4a;
+  --on-secondary-container: #cce8e6;
+
+  --tertiary: #b1c9e6;
+  --tertiary-container: #324960;
+  --on-tertiary-container: #d2e4ff;
+
+  --positive-surface: #133124;
+  --positive-ink: #9ae2be;
+  --warning-surface: #36280d;
+  --warning-ink: #f4d38d;
+  --danger-surface: #3d1817;
+  --danger-ink: #ffb4ab;
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--surface);
+  color: var(--on-surface);
+  overflow-x: clip;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+}
+
+/* M3 Emphasized Decelerate */
+.m3-ease {
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Authentic MD3E Wavy Progress Indicator animation */
+@keyframes wave-slide {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-48px);
+  }
+}
+
+.md3e-wave-track {
+  animation: wave-slide 1.35s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .md3e-wave-track {
+    animation: none;
+  }
+}
+
+/* Optical compensation in dark mode */
+.dark body {
+  letter-spacing: 0.008em;
+}
