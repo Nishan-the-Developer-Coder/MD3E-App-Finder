@@ -19,7 +19,7 @@ Discover feature-rich Android apps built with **Material You**, **Material 3**, 
 
 ### Prerequisites
 
-- Node.js 22+
+- Node.js 24+ (recommended for Firebase 13) or 22+
 - npm
 
 ### Setup
