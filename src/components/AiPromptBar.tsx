@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AlertCircle, ArrowRight, Check, Loader2, Wand2 } from 'lucide-react';
 import type { AiSuggestResponse, ResearchQuery } from '../types.ts';
 import { parsePromptLocally } from '../utils/localAiParser.ts';
+import { isGitHubPagesHost } from '../utils/staticLiveSearch.ts';
 
 interface AiPromptBarProps {
   onApplyFilters: (next: ResearchQuery, runImmediately: boolean) => void;
@@ -52,13 +53,20 @@ export function AiPromptBar({ onApplyFilters, isSearching }: AiPromptBarProps) {
     setLastResult(null);
 
     try {
+      // Skip POST /api/ai-suggest on GitHub Pages where no backend server runs
+      if (isGitHubPagesHost()) {
+        const localSuggestion = parsePromptLocally(trimmed);
+        applySuggestion(localSuggestion, runImmediately);
+        return;
+      }
+
       const response = await fetch('/api/ai-suggest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: trimmed }),
       });
 
-      // On static deployments (e.g., GitHub Pages) where no Express server exists, use the local parser transparently
+      // On other static deployments where no Express server exists, use the local parser transparently
       if (response.status === 404 || response.status === 405) {
         const localSuggestion = parsePromptLocally(trimmed);
         applySuggestion(localSuggestion, runImmediately);
@@ -147,15 +155,15 @@ export function AiPromptBar({ onApplyFilters, isSearching }: AiPromptBarProps) {
           }}
           placeholder="e.g., FOSS weather app with Material 3 Expressive, widgets, and Android 9+ support"
           disabled={isAnalyzing || isSearching}
-          className="w-full px-4 py-3 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-sm sm:text-base resize-none transition-colors m3-ease disabled:opacity-60"
+          className="w-full px-4 py-3 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-base resize-none transition-colors m3-ease disabled:opacity-60"
         />
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={!prompt.trim() || isAnalyzing || isSearching}
             onClick={(e) => void handleSubmit(e, true)}
-            className="min-h-[42px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors m3-ease cursor-pointer"
+            className="min-h-[44px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors m3-ease cursor-pointer"
           >
             {isAnalyzing ? (
               <>
@@ -173,13 +181,13 @@ export function AiPromptBar({ onApplyFilters, isSearching }: AiPromptBarProps) {
           <button
             type="submit"
             disabled={!prompt.trim() || isAnalyzing || isSearching}
-            className="min-h-[42px] px-4 rounded-full bg-[var(--surface-container-high)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-medium whitespace-nowrap transition-colors m3-ease cursor-pointer"
+            className="min-h-[44px] px-4 rounded-full bg-[var(--surface-container-high)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-medium inline-flex items-center justify-center whitespace-nowrap transition-colors m3-ease cursor-pointer"
           >
             Fill filters only
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 pt-0.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-1 sm:gap-1.5 pt-0.5">
           {EXAMPLE_PROMPTS.map((example) => (
             <button
               key={example}
@@ -188,7 +196,7 @@ export function AiPromptBar({ onApplyFilters, isSearching }: AiPromptBarProps) {
                 setPrompt(example);
                 setErrorMsg(null);
               }}
-              className="text-left text-xs text-[var(--on-surface-variant)] hover:text-[var(--primary)] underline decoration-[var(--outline-variant)] hover:decoration-[var(--primary)] underline-offset-2 transition-colors cursor-pointer py-1 pr-3"
+              className="text-left text-xs text-[var(--on-surface-variant)] hover:text-[var(--primary)] underline decoration-[var(--outline-variant)] hover:decoration-[var(--primary)] underline-offset-2 transition-colors cursor-pointer py-1.5 sm:py-1 pr-2 min-h-[36px] sm:min-h-0 flex items-center"
             >
               {example}
             </button>

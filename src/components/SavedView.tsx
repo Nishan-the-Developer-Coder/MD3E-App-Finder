@@ -17,6 +17,7 @@ import { ComparisonPanel } from './ComparisonPanel.tsx';
 
 interface SavedViewProps {
   entries: SavedAppEntry[];
+  isSynced?: boolean;
   onRemove: (app: AppRecommendation) => void;
   onStartSearch: () => void;
 }
@@ -25,7 +26,7 @@ function appKey(app: AppRecommendation): string {
   return (app.packageName || app.name).toLowerCase();
 }
 
-export function SavedView({ entries, onRemove, onStartSearch }: SavedViewProps) {
+export function SavedView({ entries, isSynced = false, onRemove, onStartSearch }: SavedViewProps) {
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [showComparison, setShowComparison] = useState(false);
 
@@ -82,7 +83,8 @@ export function SavedView({ entries, onRemove, onStartSearch }: SavedViewProps) 
             Saved favorites
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[var(--on-surface-variant)] tabular-nums">
-            {entries.length} {entries.length === 1 ? 'app' : 'apps'} bookmarked locally
+            {entries.length} {entries.length === 1 ? 'app' : 'apps'} saved{' '}
+            {isSynced ? '· synced across devices' : 'locally'}
           </p>
         </div>
 
@@ -130,7 +132,7 @@ export function SavedView({ entries, onRemove, onStartSearch }: SavedViewProps) 
           return (
             <article
               key={key}
-              className="rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 p-5 sm:p-6"
+              className="rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 p-4 sm:p-6"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -204,7 +206,7 @@ export function SavedView({ entries, onRemove, onStartSearch }: SavedViewProps) 
                     href={link.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[40px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors m3-ease"
+                    className="min-h-[44px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors m3-ease"
                   >
                     <span>{link.label}</span>
                     <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />

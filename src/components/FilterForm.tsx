@@ -59,8 +59,8 @@ export function FilterForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className={`rounded-[28px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 ${
-        compact ? 'p-5 sm:p-6' : 'p-6 sm:p-8'
+      className={`rounded-[24px] sm:rounded-[28px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 ${
+        compact ? 'p-4 sm:p-6' : 'p-4 sm:p-8'
       }`}
     >
       {/* Category Input */}
@@ -99,7 +99,7 @@ export function FilterForm({
                 key={cat}
                 type="button"
                 onClick={() => onChange({ ...query, category: cat })}
-                className={`min-h-[36px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] ${
+                className={`min-h-[40px] sm:min-h-[36px] px-3.5 rounded-full text-[13px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] ${
                   active
                     ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] font-semibold'
                     : 'bg-[var(--surface-container-high)] text-[var(--on-surface-variant)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)]'
@@ -219,7 +219,7 @@ export function FilterForm({
             id="min-android-select"
             value={query.minAndroidSdk}
             onChange={(e) => onChange({ ...query, minAndroidSdk: Number(e.target.value) })}
-            className="w-full min-h-[48px] pl-4 pr-10 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-sm sm:text-base font-medium appearance-none transition-colors m3-ease cursor-pointer"
+            className="w-full min-h-[48px] pl-4 pr-10 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-base font-medium appearance-none transition-colors m3-ease cursor-pointer"
           >
             {ANDROID_VERSION_OPTIONS.map((opt) => (
               <option key={opt.sdk} value={opt.sdk}>
@@ -243,7 +243,7 @@ export function FilterForm({
                 key={sdk}
                 type="button"
                 onClick={() => onChange({ ...query, minAndroidSdk: sdk })}
-                className={`min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer tabular-nums ${
+                className={`min-h-[40px] sm:min-h-[34px] px-3.5 rounded-full text-[13px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer tabular-nums ${
                   active
                     ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] font-semibold'
                     : 'bg-[var(--surface-container-high)] text-[var(--on-surface-variant)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)]'
@@ -271,7 +271,7 @@ export function FilterForm({
           value={query.mustHaveFeatures}
           onChange={(e) => onChange({ ...query, mustHaveFeatures: e.target.value })}
           placeholder="e.g., Shizuku support, home-screen widgets, direct APK download"
-          className="mt-2.5 w-full min-h-[48px] px-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-sm sm:text-base transition-colors m3-ease"
+          className="mt-2.5 w-full min-h-[48px] px-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-base transition-colors m3-ease"
         />
         <div className="mt-2.5 flex flex-wrap gap-2" role="group" aria-label="Add feature requirement">
           {FEATURE_SUGGESTIONS.map((feat) => (
@@ -279,7 +279,7 @@ export function FilterForm({
               key={feat}
               type="button"
               onClick={() => handleAppendFeature(feat)}
-              className="min-h-[34px] px-3 rounded-full text-xs font-medium bg-[var(--surface-container-high)] text-[var(--on-surface-variant)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
+              className="min-h-[40px] sm:min-h-[34px] px-3.5 rounded-full text-[13px] sm:text-xs font-medium bg-[var(--surface-container-high)] text-[var(--on-surface-variant)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
             >
               + {feat}
             </button>

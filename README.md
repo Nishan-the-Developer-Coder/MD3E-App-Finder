@@ -59,7 +59,9 @@ This repository includes `.github/workflows/deploy.yml` for automated GitHub Pag
 3. Under **Build and deployment**, set **Source** to **GitHub Actions**.
 4. Every push to `main` (or manual run from the **Actions** tab) builds `dist/` with relative asset paths (`GITHUB_PAGES=true`) and publishes it to GitHub Pages.
 
-> **Note on static hosting:** GitHub Pages serves the frontend without the Express server, so the app automatically falls back to direct browser GitHub API queries and the built-in local prompt parser.
+> **Note on static hosting:** GitHub Pages serves the frontend without the Express server, so search, repo evaluation, and the home prompt bar automatically run directly in the browser using public GitHub/GitLab APIs and the local parser.
+>
+> **Google Sign-In sync on GitHub Pages:** To enable cross-device Firestore sync on your deployed site, add your GitHub Pages domain (e.g., `<username>.github.io`) under **Firebase Console → Authentication → Settings → Authorized domains**. Local storage works automatically even without signing in.
 
 ## Contributing
 

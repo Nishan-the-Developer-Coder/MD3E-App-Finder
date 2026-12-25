@@ -55,7 +55,7 @@ export function HistoryView({
         <button
           type="button"
           onClick={onClearHistory}
-          className="min-h-[40px] px-3.5 rounded-full text-xs font-medium text-[var(--on-surface-variant)] hover:bg-[var(--danger-surface)] hover:text-[var(--danger-ink)] transition-colors m3-ease cursor-pointer whitespace-nowrap"
+          className="min-h-[44px] px-3.5 rounded-full text-xs sm:text-sm font-medium text-[var(--on-surface-variant)] hover:bg-[var(--danger-surface)] hover:text-[var(--danger-ink)] transition-colors m3-ease cursor-pointer whitespace-nowrap"
         >
           Clear all
         </button>

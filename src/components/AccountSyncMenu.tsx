@@ -90,7 +90,7 @@ export function AccountSyncMenu({
         <div
           role="dialog"
           aria-label="Account and cloud sync"
-          className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/60 shadow-lg shadow-black/15 p-4 z-40"
+          className="fixed left-3 right-3 top-[calc(3.75rem+env(safe-area-inset-top))] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-72 rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/60 shadow-xl shadow-black/15 p-4 z-40"
         >
           {!authReady ? (
             <div className="py-4 flex items-center justify-center gap-2 text-xs text-[var(--on-surface-variant)]">

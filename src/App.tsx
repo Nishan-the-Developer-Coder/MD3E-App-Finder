@@ -36,7 +36,7 @@ import {
   type ResearchResult,
   type SavedAppEntry,
 } from './types.ts';
-import { runStaticLiveSearch } from './utils/staticLiveSearch.ts';
+import { isGitHubPagesHost, runStaticLiveSearch } from './utils/staticLiveSearch.ts';
 
 const SAVED_STORAGE_KEY = 'md3e-saved-apps-v1';
 const HISTORY_STORAGE_KEY = 'md3e-search-history-v1';
@@ -336,7 +336,12 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Google sign-in could not complete.';
-      if (!/popup-closed-by-user/i.test(msg)) {
+      if (/unauthorized-domain/i.test(msg)) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setSyncError(
+          `Add "${host}" under Firebase Authentication → Settings → Authorized domains to enable Google Sign-In here. Local storage continues to work.`
+        );
+      } else if (!/popup-closed-by-user/i.test(msg)) {
         setSyncError(msg);
       }
     }
@@ -441,6 +446,29 @@ export default function App() {
     );
 
     try {
+      // Skip POST /api/research on GitHub Pages where no backend server exists
+      if (isGitHubPagesHost()) {
+        setStatusMessage(
+          `Running direct GitHub search for ${activeQuery.category.trim()} (static hosting mode)…`
+        );
+        const staticResult = await runStaticLiveSearch(activeQuery);
+        if (!controller.signal.aborted) {
+          setResult(staticResult);
+          setHistory((prev) => {
+            const filtered = prev.filter((item) => item.id !== staticResult.id);
+            return [staticResult, ...filtered].slice(0, 15);
+          });
+          if (user) {
+            void upsertHistoryItem(user.uid, staticResult).catch((err) => {
+              setSyncState('error');
+              setSyncError(formatReadableSyncError(err));
+            });
+          }
+          setIsLoading(false);
+        }
+        return;
+      }
+
       const response = await fetch('/api/research', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -645,7 +673,7 @@ export default function App() {
         onSyncNow={handleSyncNow}
       />
 
-      <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-12">
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-5 sm:pt-10 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-12">
         {activeTab === 'finder' && (
           <div className="space-y-6">
             {/* Step 1: Interactive Filter Form */}
@@ -821,6 +849,7 @@ export default function App() {
         {activeTab === 'saved' && (
           <SavedView
             entries={savedApps}
+            isSynced={Boolean(user)}
             onRemove={(app) => toggleBookmark(app, '')}
             onStartSearch={() => {
               setActiveTab('finder');

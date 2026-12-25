@@ -88,6 +88,11 @@ body {
   background-color: var(--surface);
   color: var(--on-surface);
   overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, a, select {
+  touch-action: manipulation;
 }
 
 h1, h2, h3, .font-display {

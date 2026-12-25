@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, GitBranch, Plus, X } from 'lucide-react';
 import type { AppRecommendation, GroundedSource, ResearchResult } from '../types.ts';
+import { evaluateRepoStatic, isGitHubPagesHost } from '../utils/staticLiveSearch.ts';
 
 interface EvaluateRepoResponse {
   evaluatedApp: AppRecommendation;
@@ -93,6 +94,14 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
     setErrorMsg(null);
   };
 
+  const applyEvaluationPayload = (payload: EvaluateRepoResponse) => {
+    if (payload.filterViolations && payload.filterViolations.length > 0) {
+      setPendingMismatch(payload);
+    } else {
+      insertAppIntoResult(payload);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = repoUrl.trim();
@@ -103,6 +112,13 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
     setPendingMismatch(null);
 
     try {
+      // Skip POST /api/evaluate-repo on GitHub Pages to avoid noisy 404/405 console errors
+      if (isGitHubPagesHost()) {
+        const staticPayload = await evaluateRepoStatic(trimmed, result.query, result.apps);
+        applyEvaluationPayload(staticPayload);
+        return;
+      }
+
       const response = await fetch('/api/evaluate-repo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -113,6 +129,18 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
         }),
       });
 
+      const contentType = response.headers.get('content-type') || '';
+      const isStaticMissingApi =
+        response.status === 404 ||
+        response.status === 405 ||
+        !contentType.includes('application/json');
+
+      if (isStaticMissingApi) {
+        const staticPayload = await evaluateRepoStatic(trimmed, result.query, result.apps);
+        applyEvaluationPayload(staticPayload);
+        return;
+      }
+
       const data = await response.json();
       if (!response.ok) {
         throw new Error(
@@ -122,13 +150,22 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
         );
       }
 
-      const payload = data as EvaluateRepoResponse;
-      if (payload.filterViolations && payload.filterViolations.length > 0) {
-        setPendingMismatch(payload);
-      } else {
-        insertAppIntoResult(payload);
-      }
+      applyEvaluationPayload(data as EvaluateRepoResponse);
     } catch (err: unknown) {
+      if (err instanceof TypeError) {
+        try {
+          const staticPayload = await evaluateRepoStatic(trimmed, result.query, result.apps);
+          applyEvaluationPayload(staticPayload);
+          return;
+        } catch (fallbackErr: unknown) {
+          setErrorMsg(
+            fallbackErr instanceof Error
+              ? fallbackErr.message
+              : 'Unable to evaluate that repository link.'
+          );
+          return;
+        }
+      }
       setErrorMsg(
         err instanceof Error ? err.message : 'Unable to evaluate that repository link.'
       );
@@ -140,7 +177,7 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
   return (
     <section
       aria-label="Add app from Git repository link"
-      className="rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/60 p-5 sm:p-6"
+      className="rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/60 p-4 sm:p-6"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -170,23 +207,26 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
           />
           <input
             type="text"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
             value={repoUrl}
             onChange={(e) => {
               setRepoUrl(e.target.value);
               if (errorMsg) setErrorMsg(null);
             }}
-            placeholder="https://github.com/owner/repo or owner/repo"
+            placeholder="github.com/owner/repo or owner/repo"
             disabled={isEvaluating}
             required
             aria-label="GitHub or GitLab repository URL"
-            className="w-full min-h-[48px] pl-11 pr-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-sm sm:text-base transition-colors m3-ease disabled:opacity-60"
+            className="w-full min-h-[48px] pl-11 pr-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-base transition-colors m3-ease disabled:opacity-60"
           />
         </div>
 
         <button
           type="submit"
           disabled={!repoUrl.trim() || isEvaluating}
-          className="w-full sm:w-auto min-h-[46px] px-5 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors m3-ease cursor-pointer"
+          className="w-full sm:w-auto min-h-[48px] px-5 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors m3-ease cursor-pointer"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           <span>{isEvaluating ? 'Researching & ranking…' : 'Research & rank'}</span>
@@ -197,7 +237,7 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
       {isEvaluating && (
         <div className="mt-4 pt-3 border-t border-[var(--outline-variant)]/40" role="progressbar" aria-label="Analyzing repository">
           <p className="text-xs text-[var(--on-surface-variant)] mb-2">
-            Checking license, minSdk in build.gradle, releases, F-Droid status, and ranking against {result.apps.length} apps…
+            Checking license, minSdk in build.gradle, releases, and ranking against {result.apps.length} apps…
           </p>
           <div className="w-full overflow-hidden py-1">
             <svg
@@ -249,7 +289,7 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <button
               type="button"
               onClick={() =>
@@ -258,14 +298,14 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
                   pendingMismatch.filterViolations.join(' ')
                 )
               }
-              className="min-h-[40px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold cursor-pointer"
+              className="min-h-[44px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] text-xs sm:text-sm font-semibold cursor-pointer"
             >
               Add anyway at Rank #{pendingMismatch.insertedRank}
             </button>
             <button
               type="button"
               onClick={() => setPendingMismatch(null)}
-              className="min-h-[40px] px-4 rounded-full bg-[var(--surface-container-lowest)] text-[var(--on-surface)] text-xs font-medium cursor-pointer"
+              className="min-h-[44px] px-4 rounded-full bg-[var(--surface-container-lowest)] text-[var(--on-surface)] text-xs sm:text-sm font-medium cursor-pointer"
             >
               Dismiss
             </button>

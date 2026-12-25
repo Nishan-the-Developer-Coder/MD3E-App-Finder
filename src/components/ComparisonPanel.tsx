@@ -21,7 +21,7 @@ export function ComparisonPanel({
     <section
       id="comparison-panel"
       aria-label="App comparison"
-      className="rounded-[28px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/60 p-5 sm:p-7"
+      className="rounded-[24px] sm:rounded-[28px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/60 p-4 sm:p-7"
     >
       <div className="flex items-start justify-between gap-4 pb-5 border-b border-[var(--outline-variant)]/40">
         <div>
@@ -56,7 +56,7 @@ export function ComparisonPanel({
             key={app.packageName || app.name}
             type="button"
             onClick={() => onRemoveApp(app)}
-            className="min-h-[36px] px-3.5 rounded-full bg-[var(--secondary-container)] text-[var(--on-secondary-container)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer"
+            className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-full bg-[var(--secondary-container)] text-[var(--on-secondary-container)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer"
             title={`Remove ${app.name} from comparison`}
           >
             <span>{app.name}</span>

@@ -31,6 +31,23 @@ function sdkLabel(sdk: number): string {
   return sdk > 0 ? API_TO_ANDROID[sdk] ?? `API ${sdk}+` : 'Unverified';
 }
 
+function safeRandomId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `res-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Returns true when running on GitHub Pages (*.github.io) so the browser
+ * skips POST /api/* calls that would otherwise emit noisy 404/405 console errors.
+ */
+export function isGitHubPagesHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host.endsWith('.github.io');
+}
+
 function parseMinSdk(text: string): number | undefined {
   const patterns = [
     /\bminSdk\s*(?:=|\s)\s*["']?(\d{2})["']?/,
@@ -58,8 +75,12 @@ function parseMaterialSignals(blob: string): {
 } {
   const low = blob.toLowerCase();
   const compose = /androidx\.compose|compose\.material3|jetpack[\s-]*compose|\bcompose\b/.test(low);
-  const hasExpressive = /material[\s-]*3[\s-]*expressive|\bmd3e\b|wavy[\s-]*(progress|indicator)|floating[\s-]*toolbar|expressive\s+motion/.test(low);
-  const hasMaterialYou = /dynamic[\s-]*colou?r|\bmonet\b|material[\s-]*you|wallpaper[\s-]*(theme|colou?r)/.test(low);
+  const hasExpressive =
+    /material[\s-]*3[\s-]*expressive|\bmd3e\b|wavy[\s-]*(progress|indicator)|floating[\s-]*toolbar|expressive\s+motion/.test(
+      low
+    );
+  const hasMaterialYou =
+    /dynamic[\s-]*colou?r|\bmonet\b|material[\s-]*you|wallpaper[\s-]*(theme|colou?r)/.test(low);
   const hasMaterial3 = /material[\s-]*3|\bmd3\b|material3/.test(low) || hasExpressive;
 
   const elements: string[] = [];
@@ -109,6 +130,85 @@ function humanize(name: string): string {
     .join(' ');
 }
 
+function isValidAppTitleHeading(title: string): boolean {
+  const low = title.toLowerCase();
+  if (title.length < 2 || title.length > 48) return false;
+  if (title.includes('/') || title.includes('http')) return false;
+  if (/^(download|features|screenshots?|license|building|install|installation|contributing|about|overview|table of contents|readme|usage|credits|faq|changelog|architectural|decisions|design|warning|note)$/i.test(low)) {
+    return false;
+  }
+  return true;
+}
+
+function extractDisplayName(readme: string, repoName: string): string {
+  const htmlMatch = readme.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  if (htmlMatch?.[1]) {
+    const cleaned = htmlMatch[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    if (isValidAppTitleHeading(cleaned)) return cleaned;
+  }
+  const mdMatch = readme.match(/^#\s+([^\n#]+)$/m);
+  if (mdMatch?.[1]) {
+    const cleaned = mdMatch[1]
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/[*_`~]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (isValidAppTitleHeading(cleaned)) return cleaned;
+  }
+  return humanize(repoName);
+}
+
+function extractFeatureBullets(readme: string, description: string | null | undefined): string[] {
+  const features: string[] = [];
+  const sectionMatch = readme.match(/^#{2,3}\s+features?[^\n]*\n([\s\S]{0,1800}?)(?=\n#{1,3}\s|\n---|$)/im);
+  if (sectionMatch?.[1]) {
+    const lines = sectionMatch[1].split('\n');
+    for (const line of lines) {
+      const m = line.match(/^\s*[-*•]\s+(.+)/);
+      if (!m?.[1]) continue;
+      const clean = m[1]
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/[*_`]/g, '')
+        .trim();
+      if (clean.length >= 6 && clean.length <= 140) {
+        features.push(clean);
+      }
+      if (features.length >= 6) break;
+    }
+  }
+  if (features.length === 0 && description?.trim()) {
+    features.push(description.trim());
+  }
+  return features;
+}
+
+function parseRepoInput(raw: string): { host: 'github' | 'gitlab'; fullName: string } | null {
+  const trimmed = raw.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  if (!trimmed) return null;
+
+  const ghShort = trimmed.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/);
+  if (ghShort) {
+    return { host: 'github', fullName: `${ghShort[1]}/${ghShort[2]}` };
+  }
+
+  try {
+    const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    const host = url.hostname.toLowerCase();
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length < 2) return null;
+    if (host === 'github.com' || host === 'www.github.com') {
+      return { host: 'github', fullName: `${parts[0]}/${parts[1]}` };
+    }
+    if (host === 'gitlab.com' || host === 'www.gitlab.com') {
+      return { host: 'gitlab', fullName: parts.slice(0, 2).join('/') };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Direct client-side fallback used when the app is deployed as a static site
  * (e.g. GitHub Pages) without the Express /api server.
@@ -155,11 +255,13 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
     items.slice(0, 8).map(async (repo) => {
       const branch = repo.default_branch || 'main';
       const rawBase = `https://raw.githubusercontent.com/${repo.full_name}/${branch}`;
-      const [gradle, toml, readme] = await Promise.all([
+      const [gradleKts, gradleGroovy, toml, readme] = await Promise.all([
         fetch(`${rawBase}/app/build.gradle.kts`).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
+        fetch(`${rawBase}/app/build.gradle`).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
         fetch(`${rawBase}/gradle/libs.versions.toml`).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
         fetch(`${rawBase}/README.md`).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
       ]);
+      const gradle = `${gradleKts}\n${gradleGroovy}`;
       const spdx =
         repo.license?.spdx_id && repo.license.spdx_id !== 'NOASSERTION'
           ? repo.license.spdx_id
@@ -168,7 +270,15 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
       const minSdk = parseMinSdk(`${gradle}\n${toml}\n${readme}`) ?? 0;
       const sig = parseMaterialSignals(`${repo.description ?? ''} ${(repo.topics ?? []).join(' ')} ${gradle} ${readme}`);
       const pkgMatch = gradle.match(/applicationId\s*(?:=|\s)\s*["']([a-zA-Z0-9._-]+)["']/);
-      return { repo, spdx, isFoss, minSdk, sig, packageName: pkgMatch?.[1] ?? '' };
+      return {
+        repo,
+        readme,
+        spdx,
+        isFoss,
+        minSdk,
+        sig,
+        packageName: pkgMatch?.[1] ?? '',
+      };
     })
   );
 
@@ -198,9 +308,11 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
       { label: 'GitHub Releases', type: 'github', url: `${e.repo.html_url}/releases` },
       { label: 'Source Code', type: 'github', url: e.repo.html_url },
     ];
+    const displayName = extractDisplayName(e.readme, e.repo.name);
+    const features = extractFeatureBullets(e.readme, e.repo.description);
     return {
       rank: idx + 1,
-      name: humanize(e.repo.name),
+      name: displayName,
       developer: e.repo.owner?.login || e.repo.full_name.split('/')[0],
       packageName: e.packageName,
       summary: e.repo.description || `Open-source Android app by ${e.repo.owner?.login || 'community'}.`,
@@ -211,7 +323,9 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
       minAndroidVersion: sdkLabel(e.minSdk),
       minSdk: e.minSdk,
       latestVersion: 'Latest',
-      lastUpdated: e.repo.pushed_at ? new Date(e.repo.pushed_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'Active',
+      lastUpdated: e.repo.pushed_at
+        ? new Date(e.repo.pushed_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+        : 'Active',
       usesJetpackCompose: e.sig.compose,
       zeroAdsZeroTrackers: e.isFoss,
       md3eElements: e.sig.elements,
@@ -220,7 +334,7 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
         : e.sig.hasMaterialYou
         ? 'Supports Material You / Dynamic Color.'
         : 'Uses Material 3 / Jetpack Compose styling.',
-      features: e.repo.description ? [e.repo.description] : [],
+      features,
       pros: [
         ...(e.isFoss ? [`Open-source (${e.spdx})`] : []),
         ...(e.minSdk > 0 ? [`Supports ${sdkLabel(e.minSdk)}`] : []),
@@ -232,13 +346,15 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
     };
   });
 
-  const sources: GroundedSource[] = apps.map((a) => ({
-    title: `GitHub: ${a.name}`,
-    url: a.repoUrl || '',
-  })).filter((s) => s.url);
+  const sources: GroundedSource[] = apps
+    .map((a) => ({
+      title: `GitHub: ${a.name}`,
+      url: a.repoUrl || '',
+    }))
+    .filter((s) => s.url);
 
   return {
-    id: crypto.randomUUID(),
+    id: safeRandomId(),
     timestamp: new Date().toISOString(),
     query,
     topPickName: apps[0].name,
@@ -247,5 +363,263 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
     excludedNotes: excludedNotes.slice(0, 6),
     searchQueriesUsed: [`GitHub (browser): ${ghQuery}`],
     sources,
+  };
+}
+
+export interface StaticEvaluateRepoResponse {
+  evaluatedApp: AppRecommendation;
+  insertedRank: number;
+  rankExplanation: string;
+  topPickName: string;
+  topPickRationale: string;
+  filterViolations: string[];
+  sources: GroundedSource[];
+}
+
+function scoreAppSimple(app: AppRecommendation, query: ResearchQuery): number {
+  let score = 0;
+  if (app.isOpenSource) score += 20;
+  if (app.usesJetpackCompose) score += 15;
+  score += Math.min(20, app.md3eElements.length * 5);
+  if (query.materialType === 'material-3-expressive' && app.md3eElements.some((e) => /expressive|wavy|floating/i.test(e))) {
+    score += 20;
+  }
+  if (query.materialType === 'material-you' && app.md3eElements.some((e) => /dynamic color|monet/i.test(e))) {
+    score += 18;
+  }
+  if (query.minAndroidSdk > 0 && app.minSdk > 0 && app.minSdk <= query.minAndroidSdk) {
+    score += 15;
+  }
+  if (query.mustHaveFeatures.trim()) {
+    const terms = query.mustHaveFeatures
+      .toLowerCase()
+      .split(/[,;/]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2);
+    const hay = `${app.summary} ${app.features.join(' ')} ${app.md3eElements.join(' ')}`.toLowerCase();
+    for (const term of terms) {
+      if (hay.includes(term)) score += 6;
+    }
+  }
+  score += Math.min(12, app.features.length * 2);
+  return score;
+}
+
+/**
+ * Direct client-side repo evaluator used on static hosts (GitHub Pages)
+ * where POST /api/evaluate-repo is unavailable.
+ */
+export async function evaluateRepoStatic(
+  repoUrl: string,
+  query: ResearchQuery,
+  existingApps: AppRecommendation[]
+): Promise<StaticEvaluateRepoResponse> {
+  const parsed = parseRepoInput(repoUrl);
+  if (!parsed) {
+    throw new Error('Enter a valid public GitHub or GitLab repository URL (e.g. owner/repo).');
+  }
+
+  let repoName = parsed.fullName.split('/')[1];
+  let developer = parsed.fullName.split('/')[0];
+  let htmlUrl = `https://${parsed.host}.com/${parsed.fullName}`;
+  let description = '';
+  let spdx = '';
+  let stars = 0;
+  let pushedAt = '';
+  let defaultBranch = 'main';
+  let topics: string[] = [];
+  let latestVersion = 'Latest';
+  let apkUrl = '';
+
+  if (parsed.host === 'github') {
+    const res = await fetch(`https://api.github.com/repos/${parsed.fullName}`, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) {
+      throw new Error(
+        res.status === 404
+          ? 'Repository not found on GitHub. Check that it is public.'
+          : res.status === 403 || res.status === 429
+          ? 'GitHub API rate limit reached. Please wait a minute and try again.'
+          : `GitHub API returned HTTP ${res.status}.`
+      );
+    }
+    const repo = (await res.json()) as GHItem;
+    repoName = repo.name || repoName;
+    developer = repo.owner?.login || developer;
+    htmlUrl = repo.html_url || htmlUrl;
+    description = repo.description || '';
+    stars = repo.stargazers_count ?? 0;
+    pushedAt = repo.pushed_at || '';
+    defaultBranch = repo.default_branch || 'main';
+    topics = repo.topics ?? [];
+    spdx =
+      repo.license?.spdx_id && repo.license.spdx_id !== 'NOASSERTION'
+        ? repo.license.spdx_id
+        : repo.license?.name || '';
+
+    try {
+      const relRes = await fetch(`https://api.github.com/repos/${parsed.fullName}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (relRes.ok) {
+        const rel = (await relRes.json()) as {
+          tag_name?: string;
+          assets?: Array<{ name?: string; browser_download_url?: string }>;
+        };
+        if (rel.tag_name) latestVersion = rel.tag_name;
+        const apkAsset = rel.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
+        if (apkAsset?.browser_download_url) apkUrl = apkAsset.browser_download_url;
+      }
+    } catch {
+      // Optional release check
+    }
+  } else {
+    const encoded = encodeURIComponent(parsed.fullName);
+    const res = await fetch(`https://gitlab.com/api/v4/projects/${encoded}`);
+    if (!res.ok) {
+      throw new Error(
+        res.status === 404
+          ? 'Repository not found on GitLab. Check that it is public.'
+          : `GitLab API returned HTTP ${res.status}.`
+      );
+    }
+    const proj = (await res.json()) as {
+      name?: string;
+      web_url?: string;
+      description?: string;
+      star_count?: number;
+      last_activity_at?: string;
+      default_branch?: string;
+      topics?: string[];
+      license?: { name?: string };
+    };
+    repoName = proj.name || repoName;
+    htmlUrl = proj.web_url || htmlUrl;
+    description = proj.description || '';
+    stars = proj.star_count ?? 0;
+    pushedAt = proj.last_activity_at || '';
+    defaultBranch = proj.default_branch || 'main';
+    topics = proj.topics ?? [];
+    spdx = proj.license?.name || '';
+  }
+
+  const rawBase =
+    parsed.host === 'github'
+      ? `https://raw.githubusercontent.com/${parsed.fullName}/${defaultBranch}`
+      : `https://gitlab.com/${parsed.fullName}/-/raw/${defaultBranch}`;
+
+  const [gradleKts, gradleGroovy, toml, readme] = await Promise.all([
+    fetch(`${rawBase}/app/build.gradle.kts`).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
+    fetch(`${rawBase}/app/build.gradle`).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
+    fetch(`${rawBase}/gradle/libs.versions.toml`).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
+    fetch(`${rawBase}/README.md`).then((r) => (r.ok ? r.text() : '')).catch(() => ''),
+  ]);
+
+  const gradle = `${gradleKts}\n${gradleGroovy}`;
+  const isFoss = Boolean(spdx && FOSS_RE.test(spdx));
+  const minSdk = parseMinSdk(`${gradle}\n${toml}\n${readme}`) ?? 0;
+  const sig = parseMaterialSignals(`${description} ${topics.join(' ')} ${gradle} ${readme}`);
+  const pkgMatch = gradle.match(/applicationId\s*(?:=|\s)\s*["']([a-zA-Z0-9._-]+)["']/);
+  const displayName = extractDisplayName(readme, repoName);
+  const features = extractFeatureBullets(readme, description);
+
+  const downloadLinks: DownloadLink[] = [];
+  if (apkUrl) {
+    downloadLinks.push({ label: 'Direct APK', type: 'github', url: apkUrl });
+  }
+  downloadLinks.push({
+    label: parsed.host === 'github' ? 'GitHub Releases' : 'GitLab Releases',
+    type: parsed.host === 'github' ? 'github' : 'gitlab',
+    url: `${htmlUrl}/${parsed.host === 'github' ? 'releases' : '-/releases'}`,
+  });
+  downloadLinks.push({
+    label: 'Source Code',
+    type: parsed.host === 'github' ? 'github' : 'gitlab',
+    url: htmlUrl,
+  });
+
+  const evaluatedApp: AppRecommendation = {
+    rank: existingApps.length + 1,
+    name: displayName,
+    developer,
+    packageName: pkgMatch?.[1] ?? '',
+    summary: description || `Open-source Android repository hosted on ${parsed.host === 'github' ? 'GitHub' : 'GitLab'}.`,
+    licenseType: isFoss ? 'FOSS' : 'Free Proprietary',
+    licenseName: spdx || 'Unverified',
+    isOpenSource: isFoss,
+    repoUrl: htmlUrl,
+    minAndroidVersion: sdkLabel(minSdk),
+    minSdk,
+    latestVersion,
+    lastUpdated: pushedAt
+      ? new Date(pushedAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+      : 'Active',
+    usesJetpackCompose: sig.compose,
+    zeroAdsZeroTrackers: isFoss,
+    md3eElements: sig.elements,
+    md3eHighlightNote: sig.hasExpressive
+      ? 'References Material 3 Expressive components.'
+      : sig.hasMaterialYou
+      ? 'Supports Material You / Dynamic Color.'
+      : sig.compose
+      ? 'Built with Jetpack Compose / Material 3 styling.'
+      : 'Material 3 styling signals not clearly detected in README or Gradle.',
+    features,
+    pros: [
+      ...(isFoss ? [`Open-source (${spdx})`] : []),
+      ...(minSdk > 0 ? [`Supports ${sdkLabel(minSdk)}`] : []),
+      ...(sig.compose ? ['Built with Jetpack Compose'] : []),
+      ...(apkUrl ? ['Direct APK asset available in latest release'] : []),
+    ],
+    cons: [
+      ...(minSdk === 0 ? ['minSdk could not be parsed from Gradle or README'] : []),
+      ...(!isFoss ? ['License is unverified or non-FOSS'] : []),
+    ],
+    downloadLinks,
+    verificationNote: `Direct ${parsed.host === 'github' ? 'GitHub' : 'GitLab'} API (static site mode) · ${parsed.fullName} (${stars.toLocaleString()} stars)`,
+  };
+
+  const filterViolations: string[] = [];
+  if (query.licenseMode === 'strict-foss' && !isFoss) {
+    filterViolations.push(`License "${spdx || 'Unverified'}" is not confirmed FOSS.`);
+  }
+  if (query.minAndroidSdk > 0 && minSdk > query.minAndroidSdk) {
+    filterViolations.push(
+      `Requires ${sdkLabel(minSdk)} (API ${minSdk}), newer than your max API ${query.minAndroidSdk} filter.`
+    );
+  }
+  if (!matchesMaterialType(sig, query.materialType)) {
+    filterViolations.push(`Did not detect explicit ${query.materialType.replace(/-/g, ' ')} signals.`);
+  }
+
+  const submittedScore = scoreAppSimple(evaluatedApp, query);
+  let insertedRank = 1;
+  for (const app of existingApps) {
+    if (scoreAppSimple(app, query) >= submittedScore) {
+      insertedRank += 1;
+    }
+  }
+  insertedRank = Math.max(1, Math.min(existingApps.length + 1, insertedRank));
+  evaluatedApp.rank = insertedRank;
+
+  const rankExplanation = `Ranked #${insertedRank} using browser-side checks (${isFoss ? 'FOSS' : 'unverified license'}, ${
+    sig.compose ? 'Jetpack Compose' : 'native views'
+  }, ${sig.elements.length} Material signals${minSdk > 0 ? `, API ${minSdk}` : ''}).`;
+
+  const topPickName = insertedRank === 1 ? evaluatedApp.name : existingApps[0]?.name || evaluatedApp.name;
+  const topPickRationale =
+    insertedRank === 1
+      ? `${evaluatedApp.name} moved to #1 based on its license, Material signals, and compatibility checks.`
+      : `${topPickName} remains the top pick while ${evaluatedApp.name} joins at Rank #${insertedRank}.`;
+
+  return {
+    evaluatedApp,
+    insertedRank,
+    rankExplanation,
+    topPickName,
+    topPickRationale,
+    filterViolations,
+    sources: [{ title: `${parsed.host === 'github' ? 'GitHub' : 'GitLab'}: ${evaluatedApp.name}`, url: htmlUrl }],
   };
 }

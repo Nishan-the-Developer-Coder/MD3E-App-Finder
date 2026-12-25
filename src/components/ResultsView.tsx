@@ -143,29 +143,29 @@ export function ResultsView({
         </div>
 
         {/* Action Strip: Export Markdown, Copy Markdown, Compare CTA */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleExportMarkdown}
-            className="min-h-[44px] px-4 rounded-full bg-[var(--primary-container)] text-[var(--on-primary-container)] hover:opacity-90 text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-opacity cursor-pointer"
+            className="min-h-[44px] px-3 sm:px-4 rounded-full bg-[var(--primary-container)] text-[var(--on-primary-container)] hover:opacity-90 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-opacity cursor-pointer"
           >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            <span>Export Markdown</span>
+            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Export MD</span>
           </button>
 
           <button
             type="button"
             onClick={handleCopyMarkdown}
-            className="min-h-[44px] px-4 rounded-full bg-[var(--surface-container)] text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] hover:text-[var(--on-surface)] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
+            className="min-h-[44px] px-3 sm:px-4 rounded-full bg-[var(--surface-container)] text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] hover:text-[var(--on-surface)] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
           >
             {copied ? (
               <>
-                <Check className="w-4 h-4 text-[var(--primary)]" aria-hidden="true" />
+                <Check className="w-4 h-4 text-[var(--primary)] shrink-0" aria-hidden="true" />
                 <span>Copied</span>
               </>
             ) : (
               <>
-                <Copy className="w-4 h-4" aria-hidden="true" />
+                <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Copy MD</span>
               </>
             )}
@@ -174,32 +174,32 @@ export function ResultsView({
           <button
             type="button"
             onClick={() => setShowAddRepo((prev) => !prev)}
-            className={`min-h-[44px] px-4 rounded-full text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer ${
+            className={`min-h-[44px] px-3 sm:px-4 rounded-full text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer ${
               showAddRepo
                 ? 'bg-[var(--secondary-container)] text-[var(--on-secondary-container)] font-semibold'
                 : 'bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--surface-container-high)]'
             }`}
           >
-            <GitBranch className="w-4 h-4" aria-hidden="true" />
-            <span>Add from repo</span>
+            <GitBranch className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Add repo</span>
           </button>
 
           <button
             type="button"
             onClick={onAskFinder}
-            className="min-h-[44px] px-4 rounded-full bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
+            className="min-h-[44px] px-3 sm:px-4 rounded-full bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
           >
-            <Target className="w-4 h-4" aria-hidden="true" />
-            <span>Match priorities</span>
+            <Target className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Match</span>
           </button>
 
           {selectedApps.length >= 2 && (
             <button
               type="button"
               onClick={handleOpenComparison}
-              className="min-h-[44px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
+              className="col-span-2 sm:col-span-1 min-h-[44px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
             >
-              <Columns2 className="w-4 h-4" aria-hidden="true" />
+              <Columns2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Compare ({selectedApps.length})</span>
             </button>
           )}
@@ -258,7 +258,7 @@ export function ResultsView({
       {topPick && (
         <section
           aria-label="Top pick highlight"
-          className="rounded-[28px] bg-[var(--primary-container)]/55 dark:bg-[var(--primary-container)]/40 border border-[var(--primary)]/20 p-6 sm:p-8"
+          className="rounded-[24px] sm:rounded-[28px] bg-[var(--primary-container)]/55 dark:bg-[var(--primary-container)]/40 border border-[var(--primary)]/20 p-5 sm:p-8"
         >
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
@@ -453,7 +453,7 @@ export function ResultsView({
             <article
               key={appKey(app)}
               id={`app-card-${app.rank}`}
-              className="scroll-mt-20 rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 p-5 sm:p-7"
+              className="scroll-mt-20 rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 p-4 sm:p-7"
             >
               {/* Card Header */}
               <div className="flex items-start justify-between gap-3">
@@ -700,9 +700,9 @@ export function ResultsView({
         </section>
       )}
 
-      {/* Compact Sticky Bottom Compare Bar (only visible when 2+ apps selected & comparison closed) */}
+      {/* Compact Sticky Bottom Compare Bar (positioned above mobile bottom nav) */}
       {selectedApps.length >= 2 && !showComparison && (
-        <div className="fixed bottom-4 left-4 right-4 z-30 flex justify-center pointer-events-none">
+        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-4 left-4 right-4 z-30 flex justify-center pointer-events-none">
           <button
             type="button"
             onClick={handleOpenComparison}

@@ -151,12 +151,12 @@ export function AskFinderView({
           {/* Scope Selector + Priority Picker Card */}
           <section
             aria-label="Priority controls"
-            className="rounded-[28px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 p-5 sm:p-6 space-y-5"
+            className="rounded-[24px] sm:rounded-[28px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 p-4 sm:p-6 space-y-5"
           >
             {/* Scope Segmented Control */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div
-                className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface-container-high)] self-start"
+                className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface-container-high)] w-full sm:w-auto"
                 role="radiogroup"
                 aria-label="Apps to evaluate"
               >
@@ -188,7 +188,7 @@ export function AskFinderView({
                       aria-checked={active}
                       disabled={opt.disabled}
                       onClick={() => onPreferencesChange({ ...preferences, scope: opt.id })}
-                      className={`min-h-[36px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors m3-ease cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`min-h-[40px] sm:min-h-[36px] px-2.5 sm:px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors m3-ease cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         active
                           ? 'bg-[var(--surface-container-lowest)] text-[var(--on-surface)] font-semibold shadow-sm'
                           : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
@@ -239,7 +239,7 @@ export function AskFinderView({
 
             {/* Priority Toggle Grid (tap cycles: Off -> Prefer -> Must) */}
             <div className="pt-4 border-t border-[var(--outline-variant)]/40">
-              <div className="flex items-baseline justify-between gap-2 mb-3">
+              <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-2 mb-3">
                 <h2 className="text-sm font-semibold text-[var(--on-surface)]">
                   Select priorities
                 </h2>
@@ -258,7 +258,7 @@ export function AskFinderView({
                       onClick={() => cyclePriority(def.id)}
                       title={def.shortHint}
                       aria-pressed={Boolean(weight)}
-                      className={`min-h-[40px] px-3.5 rounded-full text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors m3-ease cursor-pointer ${
+                      className={`min-h-[44px] sm:min-h-[40px] px-3.5 rounded-full text-[13px] sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors m3-ease cursor-pointer ${
                         weight === 'must'
                           ? 'bg-[var(--primary)] text-[var(--on-primary)] font-semibold'
                           : weight === 'prefer'
@@ -298,7 +298,7 @@ export function AskFinderView({
                   })
                 }
                 placeholder="e.g., shizuku, radar, flac, equalizer, backup"
-                className="mt-2 w-full min-h-[46px] px-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 text-sm sm:text-base transition-colors m3-ease"
+                className="mt-2 w-full min-h-[48px] px-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 text-base transition-colors m3-ease"
               />
             </div>
           </section>
@@ -307,7 +307,7 @@ export function AskFinderView({
           {best && (
             <section
               aria-label="Instant best pick"
-              className="rounded-[28px] bg-[var(--primary-container)]/55 dark:bg-[var(--primary-container)]/40 border border-[var(--primary)]/20 p-6 sm:p-8 space-y-4"
+              className="rounded-[24px] sm:rounded-[28px] bg-[var(--primary-container)]/55 dark:bg-[var(--primary-container)]/40 border border-[var(--primary)]/20 p-5 sm:p-8 space-y-4"
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
