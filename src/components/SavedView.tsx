@@ -14,6 +14,7 @@ import {
   triggerMarkdownDownload,
 } from '../utils/exportMarkdown.ts';
 import { ComparisonPanel } from './ComparisonPanel.tsx';
+import { ScreenshotsSection } from './ScreenshotsSection.tsx';
 
 interface SavedViewProps {
   entries: SavedAppEntry[];
@@ -198,6 +199,8 @@ export function SavedView({ entries, isSynced = false, onRemove, onStartSearch }
                   {app.md3eElements.slice(0, 4).join(' · ')}
                 </p>
               )}
+
+              <ScreenshotsSection appName={app.name} screenshots={app.screenshots} />
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 {app.downloadLinks.slice(0, 3).map((link) => (

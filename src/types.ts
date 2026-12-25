@@ -143,6 +143,7 @@ export interface AppRecommendation {
   cons: string[];
   downloadLinks: DownloadLink[];
   verificationNote: string;
+  screenshots?: string[];
   userSubmitted?: boolean;
   filterMismatch?: string;
   rankExplanation?: string;

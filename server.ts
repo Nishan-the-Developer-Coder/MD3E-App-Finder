@@ -220,6 +220,7 @@ interface AppRecommendationPayload {
   cons: string[];
   downloadLinks: DownloadLinkPayload[];
   verificationNote: string;
+  screenshots?: string[];
   userSubmitted?: boolean;
   rankExplanation?: string;
 }
@@ -243,7 +244,7 @@ interface ResearchResultPayload {
 }
 
 interface LiveCandidate {
-  provider: 'github' | 'gitlab' | 'fdroid';
+  provider: 'github' | 'gitlab' | 'fdroid' | 'playstore';
   name: string;
   displayName: string;
   owner: string;
@@ -252,6 +253,7 @@ interface LiveCandidate {
   repoUrl?: string;
   fdroidUrl?: string;
   izzyUrl?: string;
+  playStoreUrl?: string;
   releaseUrl?: string;
   apkUrl?: string;
   latestVersion?: string;
@@ -268,6 +270,7 @@ interface LiveCandidate {
   minSdkSource?: 'gradle' | 'readme';
   gradleText: string;
   readmeText: string;
+  screenshots?: string[];
 }
 
 const API_TO_ANDROID: Record<number, string> = {
@@ -687,6 +690,123 @@ function detectMd3eSignals(candidate: LiveCandidate): {
   };
 }
 
+const SKIP_SCREENSHOT_RE =
+  /(shields\.io|badgen\.net|badge|coveralls|jitpack|weblate|ko-fi|buymeacoffee|liberapay|patreon|opencollective|paypal|star-history|trendshift|get-it-on|fdroid-badge|google-play-badge|izzyondroid|fossdroid|sponsor|donate|crowdin|transifex|codecov|workflow|travis-ci|circleci|sonarcloud|codacy|f-droid\.org\/assets|play\.google\.com\/intl|actions\/workflows|\.svg(?:[?#]|$)|(?:^|[/._-])(icon|logo|ic_launcher|banner|avatar|favicon|wordmark|header|badge|button|get[-_]?it[-_]?on|feature[-_]?graphic)(?:[/._-]|$))/i;
+
+function normalizeCandidateImageUrl(raw: string, rawBase?: string): string | null {
+  const cleaned = decodeHtmlEntities(raw.trim()).replace(/[),.;]+$/, '');
+  if (!cleaned || cleaned.startsWith('data:') || cleaned.startsWith('#')) return null;
+
+  let resolved = cleaned;
+  if (/^\/\//.test(resolved)) {
+    resolved = `https:${resolved}`;
+  } else if (!/^https?:\/\//i.test(resolved)) {
+    if (!rawBase) return null;
+    const rel = resolved.replace(/^\.?\//, '');
+    resolved = `${rawBase.replace(/\/+$/, '')}/${rel}`;
+  }
+
+  // Upgrade GitHub blob image links to raw URLs so <img> tags load cleanly
+  const ghBlobMatch = resolved.match(
+    /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/([^?#]+)(?:\?.*)?$/i
+  );
+  if (ghBlobMatch) {
+    resolved = `https://raw.githubusercontent.com/${ghBlobMatch[1]}/${ghBlobMatch[2]}`;
+  }
+
+  if (!/^https:\/\//i.test(resolved)) return null;
+  if (SKIP_SCREENSHOT_RE.test(resolved)) return null;
+  return resolved;
+}
+
+function dedupeCapScreenshots(urls: string[], max = 6): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const url of urls) {
+    const key = url.split('#')[0];
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(url);
+      if (out.length >= max) break;
+    }
+  }
+  return out;
+}
+
+function extractScreenshotsFromReadme(readme: string, rawBase: string): string[] {
+  if (!readme) return [];
+  const found: string[] = [];
+
+  // Prioritize images inside a Screenshots / Preview section if present
+  const sectionMatch = readme.match(
+    /^#{1,4}\s*(?:screenshots?|previews?|gallery|ui\s+preview)[^\n]*\n([\s\S]{0,6000}?)(?=\n#{1,3}\s|$)/im
+  );
+  const sources = sectionMatch?.[1] ? [sectionMatch[1], readme] : [readme];
+
+  for (const text of sources) {
+    for (const m of text.matchAll(/!\[[^\]]*\]\(\s*([^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g)) {
+      if (m[1]) {
+        const u = normalizeCandidateImageUrl(m[1], rawBase);
+        if (u) found.push(u);
+      }
+    }
+    for (const m of text.matchAll(/<img[^>]+src=["']([^"']+)["'][^>]*>/gi)) {
+      if (m[1]) {
+        const u = normalizeCandidateImageUrl(m[1], rawBase);
+        if (u) found.push(u);
+      }
+    }
+    if (dedupeCapScreenshots(found).length >= 6) break;
+  }
+
+  return dedupeCapScreenshots(found);
+}
+
+function extractScreenshotsFromFDroidHtml(html: string): string[] {
+  if (!html) return [];
+  const found: string[] = [];
+  for (const m of html.matchAll(
+    /(?:https:\/\/f-droid\.org)?(\/repo\/[^"'\s)]+phoneScreenshots\/[^"'\s)]+\.(?:png|jpe?g|webp))/gi
+  )) {
+    const path = m[1];
+    if (path) {
+      const full = `https://f-droid.org${path}`;
+      if (!SKIP_SCREENSHOT_RE.test(full)) {
+        found.push(full);
+      }
+    }
+  }
+  return dedupeCapScreenshots(found);
+}
+
+function extractScreenshotsFromPlayStoreHtml(html: string): string[] {
+  if (!html) return [];
+  const found: string[] = [];
+  for (const m of html.matchAll(/<img\b[^>]*alt=["']Screenshot\b[^"']*["'][^>]*>/gi)) {
+    const tag = m[0];
+    const srcsetMatch = tag.match(/srcset=["']([^"']+)["']/i);
+    let picked = '';
+    if (srcsetMatch?.[1]) {
+      // Pick the largest entry (often last, e.g. 2x)
+      const candidates = srcsetMatch[1]
+        .split(',')
+        .map((s) => s.trim().split(/\s+/)[0])
+        .filter((u) => /^https:\/\/play-lh\.googleusercontent\.com\/[A-Za-z0-9_-]+/i.test(u));
+      if (candidates.length > 0) {
+        picked = candidates[candidates.length - 1];
+      }
+    }
+    if (!picked) {
+      const srcMatch = tag.match(/src=["'](https:\/\/play-lh\.googleusercontent\.com\/[A-Za-z0-9_-]+[^"']*)["']/i);
+      if (srcMatch?.[1]) picked = srcMatch[1];
+    }
+    if (picked && !SKIP_SCREENSHOT_RE.test(picked)) {
+      found.push(decodeHtmlEntities(picked));
+    }
+  }
+  return dedupeCapScreenshots(found);
+}
+
 function buildDownloadLinks(candidate: LiveCandidate): DownloadLinkPayload[] {
   const links: DownloadLinkPayload[] = [];
   const seen = new Set<string>();
@@ -711,6 +831,9 @@ function buildDownloadLinks(candidate: LiveCandidate): DownloadLinkPayload[] {
   }
   if (candidate.izzyUrl) {
     push('IzzyOnDroid', 'izzyondroid', candidate.izzyUrl);
+  }
+  if (candidate.playStoreUrl) {
+    push('Google Play', 'playstore', candidate.playStoreUrl);
   }
   if (candidate.repoUrl) {
     push('Source Code', candidate.provider === 'gitlab' ? 'gitlab' : 'github', candidate.repoUrl);
@@ -885,8 +1008,10 @@ function buildAppProfile(
     verificationParts.push(`Live GitHub API (${candidate.fullName}, ${candidate.stars.toLocaleString()} stars)`);
   } else if (candidate.provider === 'gitlab' && candidate.fullName) {
     verificationParts.push(`Live GitLab API (${candidate.fullName})`);
+  } else if (candidate.provider === 'playstore') {
+    verificationParts.push(`Google Play Store (${candidate.packageName || 'details'})`);
   } else {
-    verificationParts.push('Live F-Droid search index');
+    verificationParts.push('Live F-Droid listing');
   }
   if (minSdk > 0) {
     verificationParts.push(
@@ -922,6 +1047,9 @@ function buildAppProfile(
       cons: cons.slice(0, 4),
       downloadLinks: buildDownloadLinks(candidate),
       verificationNote: verificationParts.join(' · '),
+      ...(candidate.screenshots && candidate.screenshots.length > 0
+        ? { screenshots: candidate.screenshots }
+        : {}),
     },
     matchedMustHaves,
   };
@@ -1034,6 +1162,7 @@ async function enrichGitHubRepo(repo: GitHubRepoItem): Promise<LiveCandidate> {
     minSdkSource,
     gradleText,
     readmeText: readmeText || '',
+    screenshots: extractScreenshotsFromReadme(readmeText || '', rawBase),
   };
 
   setCached(repoCache, cacheKey, candidate, REPO_CACHE_TTL_MS);
@@ -1485,12 +1614,22 @@ app.post('/api/research', async (req, res) => {
   }
 });
 
-function parseAllowedGitRepo(
-  rawInput: string
-): { provider: 'github' | 'gitlab'; pathSlug: string; normalizedUrl: string } | null {
+type AppSourceProvider = 'github' | 'gitlab' | 'fdroid' | 'playstore';
+
+interface ParsedAppSource {
+  provider: AppSourceProvider;
+  pathSlug: string;
+  normalizedUrl: string;
+  izzyUrl?: string;
+}
+
+const VALID_PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+
+function parseAllowedAppSource(rawInput: string): ParsedAppSource | null {
   const trimmed = rawInput.trim();
   if (!trimmed) return null;
 
+  // Bare owner/repo shorthand -> GitHub
   if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(trimmed)) {
     const clean = trimmed.replace(/\.git$/i, '');
     return {
@@ -1535,7 +1674,480 @@ function parseAllowedGitRepo(
     };
   }
 
+  // F-Droid package links: f-droid.org/packages/<pkg> or f-droid.org/<lang>/packages/<pkg>
+  if (host === 'f-droid.org' || host === 'fdroid.org') {
+    const pkgIdx = segments.indexOf('packages');
+    const pkg = pkgIdx !== -1 ? segments[pkgIdx + 1] : '';
+    if (pkg && VALID_PKG_RE.test(pkg)) {
+      return {
+        provider: 'fdroid',
+        pathSlug: pkg,
+        normalizedUrl: `https://f-droid.org/packages/${pkg}/`,
+      };
+    }
+    return null;
+  }
+
+  // IzzyOnDroid F-Droid repo links: apt.izzysoft.de/fdroid/index/apk/<pkg>
+  if (host === 'apt.izzysoft.de') {
+    const apkIdx = segments.indexOf('apk');
+    const pkg = apkIdx !== -1 ? segments[apkIdx + 1] : '';
+    if (pkg && VALID_PKG_RE.test(pkg)) {
+      return {
+        provider: 'fdroid',
+        pathSlug: pkg,
+        normalizedUrl: `https://f-droid.org/packages/${pkg}/`,
+        izzyUrl: `https://apt.izzysoft.de/fdroid/index/apk/${pkg}`,
+      };
+    }
+    return null;
+  }
+
+  // Google Play Store links: play.google.com/store/apps/details?id=<pkg>
+  if (host === 'play.google.com') {
+    const id = (parsed.searchParams.get('id') || '').trim();
+    if (id && VALID_PKG_RE.test(id)) {
+      return {
+        provider: 'playstore',
+        pathSlug: id,
+        normalizedUrl: `https://play.google.com/store/apps/details?id=${encodeURIComponent(id)}`,
+      };
+    }
+    return null;
+  }
+
   return null;
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function androidVersionStringToSdk(text: string): number | undefined {
+  const m = text.match(/\b(\d{1,2})(?:\.(\d))?/);
+  if (!m) return undefined;
+  const major = Number(m[1]);
+  const minor = m[2] ? Number(m[2]) : 0;
+  const map: Record<string, number> = {
+    '4.4': 19,
+    '5.0': 21,
+    '5.1': 22,
+    '6.0': 23,
+    '7.0': 24,
+    '7.1': 25,
+    '8.0': 26,
+    '8.1': 27,
+    '9.0': 28,
+    '10.0': 29,
+    '11.0': 30,
+    '12.0': 31,
+    '13.0': 33,
+    '14.0': 34,
+    '15.0': 35,
+  };
+  return map[`${major}.${minor}`] ?? map[`${major}.0`];
+}
+
+function extractMetaTag(html: string, name: string): string {
+  const patterns = [
+    new RegExp(`<meta[^>]+(?:property|name)=["']${name}["'][^>]+content=["']([^"']+)["']`, 'i'),
+    new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${name}["']`, 'i'),
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m?.[1]) return decodeHtmlEntities(m[1]);
+  }
+  return '';
+}
+
+async function resolveGitHubOrGitLabCandidate(
+  provider: 'github' | 'gitlab',
+  pathSlug: string,
+  normalizedUrl: string
+): Promise<{ candidate: LiveCandidate | null; rateLimited?: boolean; error?: string }> {
+  if (provider === 'github') {
+    const cacheKey = `gh:${pathSlug.toLowerCase()}`;
+    const cached = getCached(repoCache, cacheKey);
+    if (cached) return { candidate: cached };
+    const repoRes = await fetchJsonWithTimeout<GitHubRepoItem>(
+      `https://api.github.com/repos/${pathSlug}`,
+      GITHUB_HEADERS,
+      7000
+    );
+    if (repoRes.rateLimited) {
+      return {
+        candidate: null,
+        rateLimited: true,
+        error:
+          'Public GitHub rate limit reached temporarily. Please wait a minute and retry (or set an optional GITHUB_TOKEN on the server).',
+      };
+    }
+    if (!repoRes.data) {
+      return {
+        candidate: null,
+        error: `Could not access GitHub repository "${pathSlug}". Check that the link is correct and the repository is public.`,
+      };
+    }
+    const candidate = await enrichGitHubRepo(repoRes.data);
+    return { candidate };
+  }
+
+  const cacheKey = `gl:${pathSlug.toLowerCase()}`;
+  const cached = getCached(repoCache, cacheKey);
+  if (cached) return { candidate: cached };
+
+  interface GitLabProject {
+    name?: string;
+    path_with_namespace?: string;
+    namespace?: { name?: string };
+    web_url?: string;
+    description?: string;
+    star_count?: number;
+    default_branch?: string;
+    last_activity_at?: string;
+    topics?: string[];
+    archived?: boolean;
+    license?: { key?: string; name?: string } | null;
+  }
+  interface GitLabRelease {
+    tag_name?: string;
+    released_at?: string;
+    _links?: { self?: string };
+  }
+
+  const encodedSlug = encodeURIComponent(pathSlug);
+  const projRes = await fetchJsonWithTimeout<GitLabProject>(
+    `https://gitlab.com/api/v4/projects/${encodedSlug}?license=true`,
+    DEFAULT_HEADERS,
+    7000
+  );
+  if (!projRes.data) {
+    return {
+      candidate: null,
+      error: `Could not access GitLab repository "${pathSlug}". Check that the link is correct and the repository is public.`,
+    };
+  }
+  const proj = projRes.data;
+  const branch = encodeURIComponent(proj.default_branch || 'main');
+
+  const [releasesRes, gradleKts, gradleGroovy, libsToml, rootGradleKts, rootGradleGroovy, readmeText] =
+    await Promise.all([
+      fetchJsonWithTimeout<GitLabRelease[]>(
+        `https://gitlab.com/api/v4/projects/${encodedSlug}/releases?per_page=1`,
+        DEFAULT_HEADERS,
+        5500
+      ),
+      fetchTextWithTimeout(
+        `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/app%2Fbuild.gradle.kts/raw?ref=${branch}`,
+        DEFAULT_HEADERS,
+        5000
+      ),
+      fetchTextWithTimeout(
+        `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/app%2Fbuild.gradle/raw?ref=${branch}`,
+        DEFAULT_HEADERS,
+        5000
+      ),
+      fetchTextWithTimeout(
+        `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/gradle%2Flibs.versions.toml/raw?ref=${branch}`,
+        DEFAULT_HEADERS,
+        4500
+      ),
+      fetchTextWithTimeout(
+        `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/build.gradle.kts/raw?ref=${branch}`,
+        DEFAULT_HEADERS,
+        4000
+      ),
+      fetchTextWithTimeout(
+        `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/build.gradle/raw?ref=${branch}`,
+        DEFAULT_HEADERS,
+        4000
+      ),
+      fetchTextWithTimeout(
+        `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/README.md/raw?ref=${branch}`,
+        DEFAULT_HEADERS,
+        5500
+      ),
+    ]);
+
+  const appGradleText = [gradleKts, gradleGroovy].filter(Boolean).join('\n');
+  const gradleText = [appGradleText, libsToml, rootGradleKts, rootGradleGroovy]
+    .filter(Boolean)
+    .join('\n');
+  const gradleMinSdk = gradleText ? parseMinSdk(gradleText) : undefined;
+  const readmeMinSdk =
+    gradleMinSdk === undefined ? parseMinSdkFromReadme(readmeText || '') : undefined;
+  const minSdk = gradleMinSdk ?? readmeMinSdk;
+  const minSdkSource: 'gradle' | 'readme' | undefined =
+    gradleMinSdk !== undefined
+      ? 'gradle'
+      : readmeMinSdk !== undefined
+      ? 'readme'
+      : undefined;
+  const packageName = appGradleText
+    ? parseApplicationId(appGradleText)
+    : gradleText
+    ? parseApplicationId(gradleText)
+    : undefined;
+  let fdroidUrl: string | undefined;
+  if (packageName) {
+    const fdRes = await fetchJsonWithTimeout<FDroidPackageInfo>(
+      `https://f-droid.org/api/v1/packages/${encodeURIComponent(packageName)}`,
+      DEFAULT_HEADERS,
+      3500
+    );
+    if (fdRes.data?.packageName) {
+      fdroidUrl = `https://f-droid.org/packages/${fdRes.data.packageName}/`;
+    }
+  }
+
+  const latestRel = releasesRes.data?.[0];
+  const licenseSpdx = proj.license?.name || proj.license?.key || undefined;
+
+  const rawBase = `https://gitlab.com/${proj.path_with_namespace || pathSlug}/-/raw/${
+    proj.default_branch || 'main'
+  }`;
+
+  const candidate: LiveCandidate = {
+    provider: 'gitlab',
+    name: proj.name || pathSlug.split('/').pop() || pathSlug,
+    displayName: extractReadmeDisplayName(readmeText || '', proj.name || pathSlug.split('/').pop() || ''),
+    owner: proj.namespace?.name || pathSlug.split('/')[0],
+    fullName: proj.path_with_namespace || pathSlug,
+    description: proj.description || '',
+    repoUrl: proj.web_url || normalizedUrl,
+    fdroidUrl,
+    releaseUrl: isSafeHttpUrl(latestRel?._links?.self)
+      ? latestRel!._links!.self
+      : `${normalizedUrl}/-/releases`,
+    latestVersion: latestRel?.tag_name || undefined,
+    lastUpdated: formatMonthYear(latestRel?.released_at || proj.last_activity_at),
+    pushedAt: latestRel?.released_at || proj.last_activity_at,
+    licenseSpdx,
+    isOpenSource: checkIsOpenSourceLicense(licenseSpdx, 'gitlab'),
+    stars: proj.star_count ?? 0,
+    archived: Boolean(proj.archived),
+    topics: proj.topics ?? [],
+    packageName,
+    minSdk,
+    minSdkSource,
+    gradleText,
+    readmeText: readmeText || '',
+    screenshots: extractScreenshotsFromReadme(readmeText || '', rawBase),
+  };
+  setCached(repoCache, cacheKey, candidate, REPO_CACHE_TTL_MS);
+  return { candidate };
+}
+
+async function resolveFDroidCandidate(
+  pkg: string,
+  izzyUrl?: string
+): Promise<LiveCandidate | null> {
+  const cacheKey = `fd:${pkg.toLowerCase()}`;
+  const cached = getCached(repoCache, cacheKey);
+  if (cached) return { ...cached, izzyUrl: izzyUrl || cached.izzyUrl };
+
+  const [apiRes, htmlText] = await Promise.all([
+    fetchJsonWithTimeout<FDroidPackageInfo>(
+      `https://f-droid.org/api/v1/packages/${encodeURIComponent(pkg)}`,
+      DEFAULT_HEADERS,
+      6000
+    ),
+    fetchTextWithTimeout(
+      `https://f-droid.org/en/packages/${encodeURIComponent(pkg)}/`,
+      DEFAULT_HEADERS,
+      6000
+    ),
+  ]);
+
+  const foundOnFdroid = Boolean(apiRes.data?.packageName || (htmlText && !/404\s+Not\s+Found/i.test(htmlText.slice(0, 600))));
+  if (!foundOnFdroid && !izzyUrl) return null;
+
+  const html = htmlText || '';
+  const fdroidUrl = apiRes.data?.packageName || html ? `https://f-droid.org/packages/${pkg}/` : undefined;
+
+  const fdroidScreenshots = extractScreenshotsFromFDroidHtml(html);
+
+  // Check if F-Droid links to a GitHub/GitLab source repository so we can enrich full minSdk/README/MD3E signals
+  const sourceLinkMatch = html.match(/href=["'](https?:\/\/(?:github|gitlab)\.com\/[^"'?#]+)["'][^>]*>\s*Source Code/i);
+  const linkedRepoUrl = sourceLinkMatch?.[1];
+  if (linkedRepoUrl) {
+    const parsedLinked = parseAllowedAppSource(linkedRepoUrl);
+    if (parsedLinked && (parsedLinked.provider === 'github' || parsedLinked.provider === 'gitlab')) {
+      const enriched = await resolveGitHubOrGitLabCandidate(
+        parsedLinked.provider,
+        parsedLinked.pathSlug,
+        parsedLinked.normalizedUrl
+      );
+      if (enriched.candidate) {
+        const mergedShots = dedupeCapScreenshots([
+          ...fdroidScreenshots,
+          ...(enriched.candidate.screenshots ?? []),
+        ]);
+        const merged: LiveCandidate = {
+          ...enriched.candidate,
+          packageName: enriched.candidate.packageName || pkg,
+          fdroidUrl: fdroidUrl || enriched.candidate.fdroidUrl,
+          izzyUrl: izzyUrl || enriched.candidate.izzyUrl,
+          latestVersion:
+            enriched.candidate.latestVersion || apiRes.data?.packages?.[0]?.versionName || undefined,
+          screenshots: mergedShots,
+        };
+        setCached(repoCache, cacheKey, merged, REPO_CACHE_TTL_MS);
+        return merged;
+      }
+    }
+  }
+
+  // Fallback to pure F-Droid / IzzyOnDroid metadata
+  const ogTitle = extractMetaTag(html, 'og:title');
+  const titleClean = ogTitle ? ogTitle.replace(/\s*\|\s*F-Droid.*$/i, '').trim() : '';
+  const summaryMatch = html.match(/class=["']package-summary["'][^>]*>([\s\S]*?)<\/div>/i);
+  const descMatch = html.match(/class=["']package-description["'][^>]*>([\s\S]*?)<\/div>/i);
+  const licenseMatch = html.match(/License:\s*<\/strong>\s*([^<\n]+)/i) || html.match(/href=["'][^"']*licenses[^"']*["'][^>]*>([^<]+)</i);
+  const authorMatch = html.match(/class=["']package-author["'][^>]*>[\s\S]*?<a[^>]*>([^<]+)<\/a>/i);
+  const summary = summaryMatch?.[1]
+    ? decodeHtmlEntities(summaryMatch[1].replace(/<[^>]+>/g, ''))
+    : extractMetaTag(html, 'og:description');
+  const descriptionHtml = descMatch?.[1]
+    ? decodeHtmlEntities(descMatch[1].replace(/<[^>]+>/g, ' '))
+    : '';
+  const minSdkFromHtml =
+    html.match(/requires\s+Android\s+(\d+(?:\.\d)?)/i)?.[1]
+      ? androidVersionStringToSdk(html.match(/requires\s+Android\s+(\d+(?:\.\d)?)/i)![1])
+      : undefined;
+  const latestVersion = apiRes.data?.packages?.[0]?.versionName || undefined;
+  const licenseSpdx = licenseMatch?.[1] ? decodeHtmlEntities(licenseMatch[1]) : 'FOSS';
+
+  const candidate: LiveCandidate = {
+    provider: 'fdroid',
+    name: titleClean || pkg.split('.').pop() || pkg,
+    displayName: titleClean || pkg.split('.').pop() || pkg,
+    owner: authorMatch?.[1] ? decodeHtmlEntities(authorMatch[1]) : 'F-Droid contributor',
+    description: summary || `Open-source Android package (${pkg}) distributed on F-Droid.`,
+    repoUrl: linkedRepoUrl,
+    fdroidUrl,
+    izzyUrl,
+    latestVersion,
+    lastUpdated: 'F-Droid',
+    licenseSpdx,
+    isOpenSource: true,
+    stars: 0,
+    archived: false,
+    topics: [],
+    packageName: pkg,
+    minSdk: minSdkFromHtml,
+    minSdkSource: minSdkFromHtml ? 'readme' : undefined,
+    gradleText: '',
+    readmeText: `${summary}\n${descriptionHtml}`,
+    screenshots: fdroidScreenshots,
+  };
+  setCached(repoCache, cacheKey, candidate, REPO_CACHE_TTL_MS);
+  return candidate;
+}
+
+async function resolvePlayStoreCandidate(
+  pkg: string,
+  playStoreUrl: string
+): Promise<LiveCandidate | null> {
+  const cacheKey = `ps:${pkg.toLowerCase()}`;
+  const cached = getCached(repoCache, cacheKey);
+  if (cached) return cached;
+
+  // Run F-Droid lookup in parallel so FOSS apps on Play Store get full open-source enrichment automatically
+  const [fdroidCandidate, htmlText] = await Promise.all([
+    resolveFDroidCandidate(pkg).catch(() => null),
+    fetchTextWithTimeout(
+      `https://play.google.com/store/apps/details?id=${encodeURIComponent(pkg)}&hl=en&gl=US`,
+      {
+        ...DEFAULT_HEADERS,
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      7500
+    ),
+  ]);
+
+  const playScreenshots = htmlText ? extractScreenshotsFromPlayStoreHtml(htmlText) : [];
+
+  if (fdroidCandidate) {
+    const mergedShots = dedupeCapScreenshots([
+      ...(fdroidCandidate.screenshots ?? []),
+      ...playScreenshots,
+    ]);
+    const merged: LiveCandidate = {
+      ...fdroidCandidate,
+      playStoreUrl,
+      screenshots: mergedShots,
+    };
+    setCached(repoCache, cacheKey, merged, REPO_CACHE_TTL_MS);
+    return merged;
+  }
+
+  if (!htmlText || /requested URL was not found/i.test(htmlText.slice(0, 2000))) {
+    return null;
+  }
+
+  const ogTitle = extractMetaTag(htmlText, 'og:title');
+  const title = ogTitle
+    ? ogTitle.replace(/\s*-\s*Apps on Google Play$/i, '').trim()
+    : pkg.split('.').pop() || pkg;
+  const ogDesc = extractMetaTag(htmlText, 'og:description');
+  const devMatch =
+    htmlText.match(/\/store\/apps\/dev(?:eloper)?\?id=[^"'\\]+[^>]*>([^<]{2,60})<\/a>/i) ||
+    htmlText.match(/"author"\s*:\s*\{[^}]*"name"\s*:\s*"([^"]{2,60})"/i);
+  const requiresAndroidMatch =
+    htmlText.match(/Requires Android["'\s,:\]<>a-z0-9/=-]{0,80}?(\d{1,2}(?:\.\d)?)\s*(?:and up|\+)/i) ||
+    htmlText.match(/Android\s+(\d{1,2}(?:\.\d)?)\s+and up/i);
+  const updatedMatch = htmlText.match(/Updated on["'\s,:\]<>a-z0-9/=-]{0,80}?([A-Z][a-z]{2}\s+\d{1,2},\s+\d{4})/i);
+  const minSdk = requiresAndroidMatch?.[1] ? androidVersionStringToSdk(requiresAndroidMatch[1]) : undefined;
+  const hasAds = /\bContains ads\b/i.test(htmlText);
+  const hasInApp = /\bIn-app purchases\b/i.test(htmlText);
+
+  const ldJsonDescMatch = htmlText.match(/"description"\s*:\s*"((?:\\.|[^"\\]){20,1600})"/);
+  let richDesc = ogDesc;
+  if (!richDesc && ldJsonDescMatch?.[1]) {
+    try {
+      richDesc = JSON.parse(`"${ldJsonDescMatch[1]}"`) as string;
+    } catch {
+      richDesc = ldJsonDescMatch[1];
+    }
+  }
+
+  const notes: string[] = [];
+  if (hasAds) notes.push('Play Store listing mentions "Contains ads"');
+  if (hasInApp) notes.push('Play Store listing mentions in-app purchases');
+
+  const candidate: LiveCandidate = {
+    provider: 'playstore',
+    name: title,
+    displayName: title,
+    owner: devMatch?.[1] ? decodeHtmlEntities(devMatch[1]) : 'Google Play developer',
+    description: richDesc || `Android app (${pkg}) listed on Google Play Store.`,
+    playStoreUrl,
+    latestVersion: 'Play Store latest',
+    lastUpdated: updatedMatch?.[1] || 'Google Play',
+    licenseSpdx: 'Proprietary (Play Store)',
+    isOpenSource: false,
+    stars: 0,
+    archived: false,
+    topics: [],
+    packageName: pkg,
+    minSdk,
+    minSdkSource: minSdk ? 'readme' : undefined,
+    gradleText: '',
+    readmeText: `${title}\n${richDesc}\n${notes.join('\n')}`,
+    screenshots: playScreenshots,
+  };
+  setCached(repoCache, cacheKey, candidate, REPO_CACHE_TTL_MS);
+  return candidate;
 }
 
 function estimateExistingAppScore(
@@ -1602,11 +2214,11 @@ app.post('/api/evaluate-repo', async (req, res) => {
         .slice(0, 12)
     : [];
 
-  const parsedRepo = parseAllowedGitRepo(rawRepoUrl);
-  if (!parsedRepo) {
+  const parsedSource = parseAllowedAppSource(rawRepoUrl);
+  if (!parsedSource) {
     res.status(400).json({
       error:
-        'Please paste a valid GitHub or GitLab repository link (e.g., https://github.com/owner/repo or https://gitlab.com/owner/repo).',
+        'Please paste a valid GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play Store link.',
     });
     return;
   }
@@ -1614,168 +2226,36 @@ app.post('/api/evaluate-repo', async (req, res) => {
   try {
     let candidate: LiveCandidate | null = null;
 
-    if (parsedRepo.provider === 'github') {
-      const cacheKey = `gh:${parsedRepo.pathSlug.toLowerCase()}`;
-      candidate = getCached(repoCache, cacheKey);
+    if (parsedSource.provider === 'github' || parsedSource.provider === 'gitlab') {
+      const resolved = await resolveGitHubOrGitLabCandidate(
+        parsedSource.provider,
+        parsedSource.pathSlug,
+        parsedSource.normalizedUrl
+      );
+      if (resolved.rateLimited) {
+        res.status(429).json({ error: resolved.error });
+        return;
+      }
+      if (!resolved.candidate) {
+        res.status(404).json({ error: resolved.error || 'Repository not found.' });
+        return;
+      }
+      candidate = resolved.candidate;
+    } else if (parsedSource.provider === 'fdroid') {
+      candidate = await resolveFDroidCandidate(parsedSource.pathSlug, parsedSource.izzyUrl);
       if (!candidate) {
-        const repoRes = await fetchJsonWithTimeout<GitHubRepoItem>(
-          `https://api.github.com/repos/${parsedRepo.pathSlug}`,
-          GITHUB_HEADERS,
-          7000
-        );
-        if (repoRes.rateLimited) {
-          res.status(429).json({
-            error:
-              'Public GitHub rate limit reached temporarily. Please wait a minute and retry (or set an optional GITHUB_TOKEN on the server).',
-          });
-          return;
-        }
-        if (!repoRes.data) {
-          res.status(404).json({
-            error: `Could not access GitHub repository "${parsedRepo.pathSlug}". Check that the link is correct and the repository is public.`,
-          });
-          return;
-        }
-        candidate = await enrichGitHubRepo(repoRes.data);
+        res.status(404).json({
+          error: `Could not find F-Droid package "${parsedSource.pathSlug}". Check the link and try again.`,
+        });
+        return;
       }
     } else {
-      const cacheKey = `gl:${parsedRepo.pathSlug.toLowerCase()}`;
-      candidate = getCached(repoCache, cacheKey);
+      candidate = await resolvePlayStoreCandidate(parsedSource.pathSlug, parsedSource.normalizedUrl);
       if (!candidate) {
-        interface GitLabProject {
-          name?: string;
-          path_with_namespace?: string;
-          namespace?: { name?: string };
-          web_url?: string;
-          description?: string;
-          star_count?: number;
-          default_branch?: string;
-          last_activity_at?: string;
-          topics?: string[];
-          archived?: boolean;
-          license?: { key?: string; name?: string } | null;
-        }
-        interface GitLabRelease {
-          tag_name?: string;
-          released_at?: string;
-          _links?: { self?: string };
-        }
-
-        const encodedSlug = encodeURIComponent(parsedRepo.pathSlug);
-        const projRes = await fetchJsonWithTimeout<GitLabProject>(
-          `https://gitlab.com/api/v4/projects/${encodedSlug}?license=true`,
-          DEFAULT_HEADERS,
-          7000
-        );
-        if (!projRes.data) {
-          res.status(404).json({
-            error: `Could not access GitLab repository "${parsedRepo.pathSlug}". Check that the link is correct and the repository is public.`,
-          });
-          return;
-        }
-        const proj = projRes.data;
-        const branch = encodeURIComponent(proj.default_branch || 'main');
-
-        const [releasesRes, gradleKts, gradleGroovy, libsToml, rootGradleKts, rootGradleGroovy, readmeText] =
-          await Promise.all([
-            fetchJsonWithTimeout<GitLabRelease[]>(
-              `https://gitlab.com/api/v4/projects/${encodedSlug}/releases?per_page=1`,
-              DEFAULT_HEADERS,
-              5500
-            ),
-            fetchTextWithTimeout(
-              `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/app%2Fbuild.gradle.kts/raw?ref=${branch}`,
-              DEFAULT_HEADERS,
-              5000
-            ),
-            fetchTextWithTimeout(
-              `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/app%2Fbuild.gradle/raw?ref=${branch}`,
-              DEFAULT_HEADERS,
-              5000
-            ),
-            fetchTextWithTimeout(
-              `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/gradle%2Flibs.versions.toml/raw?ref=${branch}`,
-              DEFAULT_HEADERS,
-              4500
-            ),
-            fetchTextWithTimeout(
-              `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/build.gradle.kts/raw?ref=${branch}`,
-              DEFAULT_HEADERS,
-              4000
-            ),
-            fetchTextWithTimeout(
-              `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/build.gradle/raw?ref=${branch}`,
-              DEFAULT_HEADERS,
-              4000
-            ),
-            fetchTextWithTimeout(
-              `https://gitlab.com/api/v4/projects/${encodedSlug}/repository/files/README.md/raw?ref=${branch}`,
-              DEFAULT_HEADERS,
-              5500
-            ),
-          ]);
-
-        const appGradleText = [gradleKts, gradleGroovy].filter(Boolean).join('\n');
-        const gradleText = [appGradleText, libsToml, rootGradleKts, rootGradleGroovy]
-          .filter(Boolean)
-          .join('\n');
-        const gradleMinSdk = gradleText ? parseMinSdk(gradleText) : undefined;
-        const readmeMinSdk =
-          gradleMinSdk === undefined ? parseMinSdkFromReadme(readmeText || '') : undefined;
-        const minSdk = gradleMinSdk ?? readmeMinSdk;
-        const minSdkSource: 'gradle' | 'readme' | undefined =
-          gradleMinSdk !== undefined
-            ? 'gradle'
-            : readmeMinSdk !== undefined
-            ? 'readme'
-            : undefined;
-        const packageName = appGradleText
-          ? parseApplicationId(appGradleText)
-          : gradleText
-          ? parseApplicationId(gradleText)
-          : undefined;
-        let fdroidUrl: string | undefined;
-        if (packageName) {
-          const fdRes = await fetchJsonWithTimeout<FDroidPackageInfo>(
-            `https://f-droid.org/api/v1/packages/${encodeURIComponent(packageName)}`,
-            DEFAULT_HEADERS,
-            3500
-          );
-          if (fdRes.data?.packageName) {
-            fdroidUrl = `https://f-droid.org/packages/${fdRes.data.packageName}/`;
-          }
-        }
-
-        const latestRel = releasesRes.data?.[0];
-        const licenseSpdx = proj.license?.name || proj.license?.key || undefined;
-
-        candidate = {
-          provider: 'gitlab',
-          name: proj.name || parsedRepo.pathSlug.split('/').pop() || parsedRepo.pathSlug,
-          displayName: extractReadmeDisplayName(readmeText || '', proj.name || parsedRepo.pathSlug.split('/').pop() || ''),
-          owner: proj.namespace?.name || parsedRepo.pathSlug.split('/')[0],
-          fullName: proj.path_with_namespace || parsedRepo.pathSlug,
-          description: proj.description || '',
-          repoUrl: proj.web_url || parsedRepo.normalizedUrl,
-          fdroidUrl,
-          releaseUrl: isSafeHttpUrl(latestRel?._links?.self)
-            ? latestRel!._links!.self
-            : `${parsedRepo.normalizedUrl}/-/releases`,
-          latestVersion: latestRel?.tag_name || undefined,
-          lastUpdated: formatMonthYear(latestRel?.released_at || proj.last_activity_at),
-          pushedAt: latestRel?.released_at || proj.last_activity_at,
-          licenseSpdx,
-          isOpenSource: checkIsOpenSourceLicense(licenseSpdx, 'gitlab'),
-          stars: proj.star_count ?? 0,
-          archived: Boolean(proj.archived),
-          topics: proj.topics ?? [],
-          packageName,
-          minSdk,
-          minSdkSource,
-          gradleText,
-          readmeText: readmeText || '',
-        };
-        setCached(repoCache, cacheKey, candidate, REPO_CACHE_TTL_MS);
+        res.status(404).json({
+          error: `Could not load Google Play listing for "${parsedSource.pathSlug}". Verify the package link is public.`,
+        });
+        return;
       }
     }
 
@@ -1831,10 +2311,11 @@ app.post('/api/evaluate-repo', async (req, res) => {
     if (candidate.stars > 0) reasons.push(`has ${candidate.stars.toLocaleString()} stars`);
     if (builtApp.downloadLinks.some((l) => l.label === 'Direct APK')) reasons.push('ships direct APK assets');
     if (candidate.fdroidUrl) reasons.push('is listed on F-Droid');
+    if (candidate.playStoreUrl) reasons.push('is listed on Google Play');
     if (matchedMustHaves.length > 0) reasons.push(`matches ${matchedMustHaves.join(', ')}`);
 
-    const rankExplanation = `Placed at Rank #${insertedRank} out of ${existingApps.length + 1} via live repo scoring — ${
-      reasons.length > 0 ? reasons.join(', ') : 'evaluated from README, license, and release activity'
+    const rankExplanation = `Placed at Rank #${insertedRank} out of ${existingApps.length + 1} via live metadata scoring — ${
+      reasons.length > 0 ? reasons.join(', ') : 'evaluated from store/repo metadata, license, and compatibility'
     }.`;
 
     const evaluatedApp: AppRecommendationPayload = {
@@ -1850,14 +2331,26 @@ app.post('/api/evaluate-repo', async (req, res) => {
         ? buildTopPickRationale(evaluatedApp, category, mustHaveFeatures)
         : '';
 
+    const sourceLabel =
+      candidate.provider === 'gitlab'
+        ? 'GitLab'
+        : candidate.provider === 'github'
+        ? 'GitHub'
+        : candidate.provider === 'playstore'
+        ? 'Google Play'
+        : 'F-Droid';
+
     const sources: Array<{ title: string; url: string }> = [
       {
-        title: `${candidate.provider === 'gitlab' ? 'GitLab' : 'GitHub'}: ${evaluatedApp.name}`,
-        url: candidate.repoUrl || parsedRepo.normalizedUrl,
+        title: `${sourceLabel}: ${evaluatedApp.name}`,
+        url: candidate.repoUrl || candidate.playStoreUrl || candidate.fdroidUrl || parsedSource.normalizedUrl,
       },
     ];
-    if (candidate.fdroidUrl) {
+    if (candidate.fdroidUrl && !sources.some((s) => s.url === candidate.fdroidUrl)) {
       sources.push({ title: `F-Droid: ${evaluatedApp.name}`, url: candidate.fdroidUrl });
+    }
+    if (candidate.playStoreUrl && !sources.some((s) => s.url === candidate.playStoreUrl)) {
+      sources.push({ title: `Google Play: ${evaluatedApp.name}`, url: candidate.playStoreUrl });
     }
 
     res.json({
@@ -1870,7 +2363,7 @@ app.post('/api/evaluate-repo', async (req, res) => {
       sources,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unable to evaluate repository right now.';
+    const message = err instanceof Error ? err.message : 'Unable to evaluate app link right now.';
     res.status(500).json({ error: message });
   }
 });

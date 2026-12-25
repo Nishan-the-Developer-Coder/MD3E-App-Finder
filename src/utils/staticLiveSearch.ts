@@ -183,25 +183,130 @@ function extractFeatureBullets(readme: string, description: string | null | unde
   return features;
 }
 
-function parseRepoInput(raw: string): { host: 'github' | 'gitlab'; fullName: string } | null {
+const SKIP_SCREENSHOT_RE =
+  /(shields\.io|badgen\.net|badge|coveralls|jitpack|weblate|ko-fi|buymeacoffee|liberapay|patreon|opencollective|paypal|star-history|trendshift|get-it-on|fdroid-badge|google-play-badge|izzyondroid|fossdroid|sponsor|donate|crowdin|transifex|codecov|workflow|travis-ci|circleci|sonarcloud|codacy|actions\/workflows|\.svg(?:[?#]|$)|(?:^|[/._-])(icon|logo|ic_launcher|banner|avatar|favicon|wordmark|header|badge|button|get[-_]?it[-_]?on|feature[-_]?graphic)(?:[/._-]|$))/i;
+
+function extractScreenshotsFromReadme(readme: string, rawBase: string): string[] {
+  if (!readme) return [];
+  const found: string[] = [];
+  const sectionMatch = readme.match(
+    /^#{1,4}\s*(?:screenshots?|previews?|gallery|ui\s+preview)[^\n]*\n([\s\S]{0,6000}?)(?=\n#{1,3}\s|$)/im
+  );
+  const sources = sectionMatch?.[1] ? [sectionMatch[1], readme] : [readme];
+
+  const normalize = (raw: string): string | null => {
+    const cleaned = raw.trim().replace(/[),.;]+$/, '');
+    if (!cleaned || cleaned.startsWith('data:') || cleaned.startsWith('#')) return null;
+    let url = cleaned;
+    if (/^\/\//.test(url)) {
+      url = `https:${url}`;
+    } else if (!/^https?:\/\//i.test(url)) {
+      url = `${rawBase.replace(/\/+$/, '')}/${url.replace(/^\.?\//, '')}`;
+    }
+    const ghBlob = url.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/([^?#]+)(?:\?.*)?$/i);
+    if (ghBlob) {
+      url = `https://raw.githubusercontent.com/${ghBlob[1]}/${ghBlob[2]}`;
+    }
+    if (!/^https:\/\//i.test(url) || SKIP_SCREENSHOT_RE.test(url)) return null;
+    return url;
+  };
+
+  for (const text of sources) {
+    for (const m of text.matchAll(/!\[[^\]]*\]\(\s*([^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g)) {
+      if (m[1]) {
+        const u = normalize(m[1]);
+        if (u) found.push(u);
+      }
+    }
+    for (const m of text.matchAll(/<img[^>]+src=["']([^"']+)["'][^>]*>/gi)) {
+      if (m[1]) {
+        const u = normalize(m[1]);
+        if (u) found.push(u);
+      }
+    }
+    if (found.length >= 12) break;
+  }
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const url of found) {
+    const key = url.split('#')[0];
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(url);
+      if (out.length >= 6) break;
+    }
+  }
+  return out;
+}
+
+const VALID_PKG_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+
+export function parseAppSourceInput(
+  raw: string
+): { host: 'github' | 'gitlab' | 'fdroid' | 'playstore'; fullName: string; normalizedUrl: string; izzyUrl?: string } | null {
   const trimmed = raw.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
   if (!trimmed) return null;
 
   const ghShort = trimmed.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/);
   if (ghShort) {
-    return { host: 'github', fullName: `${ghShort[1]}/${ghShort[2]}` };
+    return {
+      host: 'github',
+      fullName: `${ghShort[1]}/${ghShort[2]}`,
+      normalizedUrl: `https://github.com/${ghShort[1]}/${ghShort[2]}`,
+    };
   }
 
   try {
     const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
-    const host = url.hostname.toLowerCase();
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
     const parts = url.pathname.split('/').filter(Boolean);
-    if (parts.length < 2) return null;
-    if (host === 'github.com' || host === 'www.github.com') {
-      return { host: 'github', fullName: `${parts[0]}/${parts[1]}` };
+    if (host === 'github.com' && parts.length >= 2) {
+      const slug = `${parts[0]}/${parts[1]}`;
+      return { host: 'github', fullName: slug, normalizedUrl: `https://github.com/${slug}` };
     }
-    if (host === 'gitlab.com' || host === 'www.gitlab.com') {
-      return { host: 'gitlab', fullName: parts.slice(0, 2).join('/') };
+    if (host === 'gitlab.com' && parts.length >= 2) {
+      const dashIdx = parts.indexOf('-');
+      const repoParts = dashIdx !== -1 ? parts.slice(0, dashIdx) : parts;
+      if (repoParts.length < 2) return null;
+      const slug = repoParts.join('/');
+      return { host: 'gitlab', fullName: slug, normalizedUrl: `https://gitlab.com/${slug}` };
+    }
+    if (host === 'f-droid.org' || host === 'fdroid.org') {
+      const idx = parts.indexOf('packages');
+      const pkg = idx !== -1 ? parts[idx + 1] : '';
+      if (pkg && VALID_PKG_RE.test(pkg)) {
+        return {
+          host: 'fdroid',
+          fullName: pkg,
+          normalizedUrl: `https://f-droid.org/packages/${pkg}/`,
+        };
+      }
+      return null;
+    }
+    if (host === 'apt.izzysoft.de') {
+      const idx = parts.indexOf('apk');
+      const pkg = idx !== -1 ? parts[idx + 1] : '';
+      if (pkg && VALID_PKG_RE.test(pkg)) {
+        return {
+          host: 'fdroid',
+          fullName: pkg,
+          normalizedUrl: `https://f-droid.org/packages/${pkg}/`,
+          izzyUrl: `https://apt.izzysoft.de/fdroid/index/apk/${pkg}`,
+        };
+      }
+      return null;
+    }
+    if (host === 'play.google.com') {
+      const id = (url.searchParams.get('id') || '').trim();
+      if (id && VALID_PKG_RE.test(id)) {
+        return {
+          host: 'playstore',
+          fullName: id,
+          normalizedUrl: `https://play.google.com/store/apps/details?id=${encodeURIComponent(id)}`,
+        };
+      }
+      return null;
     }
     return null;
   } catch {
@@ -272,6 +377,7 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
       const pkgMatch = gradle.match(/applicationId\s*(?:=|\s)\s*["']([a-zA-Z0-9._-]+)["']/);
       return {
         repo,
+        rawBase,
         readme,
         spdx,
         isFoss,
@@ -310,6 +416,7 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
     ];
     const displayName = extractDisplayName(e.readme, e.repo.name);
     const features = extractFeatureBullets(e.readme, e.repo.description);
+    const screenshots = extractScreenshotsFromReadme(e.readme, e.rawBase);
     return {
       rank: idx + 1,
       name: displayName,
@@ -343,6 +450,7 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
       cons: e.minSdk === 0 ? ['minSdk could not be parsed from Gradle/README'] : [],
       downloadLinks: links,
       verificationNote: `Direct GitHub API (static site mode) · ${e.repo.full_name} (${(e.repo.stargazers_count ?? 0).toLocaleString()} stars)`,
+      ...(screenshots.length > 0 ? { screenshots } : {}),
     };
   });
 
@@ -406,22 +514,127 @@ function scoreAppSimple(app: AppRecommendation, query: ResearchQuery): number {
 }
 
 /**
- * Direct client-side repo evaluator used on static hosts (GitHub Pages)
- * where POST /api/evaluate-repo is unavailable.
+ * Direct client-side app evaluator used on static hosts (GitHub Pages)
+ * where POST /api/evaluate-repo is unavailable. Supports GitHub, GitLab, F-Droid, IzzyOnDroid, and Play Store links.
  */
 export async function evaluateRepoStatic(
   repoUrl: string,
   query: ResearchQuery,
   existingApps: AppRecommendation[]
 ): Promise<StaticEvaluateRepoResponse> {
-  const parsed = parseRepoInput(repoUrl);
+  const parsed = parseAppSourceInput(repoUrl);
   if (!parsed) {
-    throw new Error('Enter a valid public GitHub or GitLab repository URL (e.g. owner/repo).');
+    throw new Error('Enter a valid GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play Store link.');
+  }
+
+  // Handle F-Droid / IzzyOnDroid / Play Store on static hosts via F-Droid API v1
+  if (parsed.host === 'fdroid' || parsed.host === 'playstore') {
+    const pkg = parsed.fullName;
+    let fdroidVersion = '';
+    let foundOnFdroid = false;
+    try {
+      const fdRes = await fetch(`https://f-droid.org/api/v1/packages/${encodeURIComponent(pkg)}`);
+      if (fdRes.ok) {
+        const fdJson = (await fdRes.json()) as {
+          packageName?: string;
+          packages?: Array<{ versionName?: string }>;
+        };
+        if (fdJson.packageName) {
+          foundOnFdroid = true;
+          fdroidVersion = fdJson.packages?.[0]?.versionName || '';
+        }
+      }
+    } catch {
+      // Static browser network restriction fallback
+    }
+
+    const isFoss = parsed.host === 'fdroid' || foundOnFdroid;
+    const shortName = humanize(pkg.split('.').pop() || pkg);
+    const downloadLinks: DownloadLink[] = [];
+    if (foundOnFdroid || parsed.host === 'fdroid') {
+      downloadLinks.push({
+        label: 'F-Droid',
+        type: 'fdroid',
+        url: `https://f-droid.org/packages/${pkg}/`,
+      });
+    }
+    if (parsed.izzyUrl) {
+      downloadLinks.push({ label: 'IzzyOnDroid', type: 'izzyondroid', url: parsed.izzyUrl });
+    }
+    if (parsed.host === 'playstore') {
+      downloadLinks.push({ label: 'Google Play', type: 'playstore', url: parsed.normalizedUrl });
+    }
+
+    const evaluatedApp: AppRecommendation = {
+      rank: existingApps.length + 1,
+      name: shortName,
+      developer: pkg.split('.').slice(0, 2).join('.') || 'Developer',
+      packageName: pkg,
+      summary:
+        parsed.host === 'playstore' && !foundOnFdroid
+          ? `Google Play package (${pkg}). Full Play Store metadata parsing requires the live Node server; basic link added for side-by-side comparison.`
+          : `Open-source Android package (${pkg}) available via F-Droid.`,
+      licenseType: isFoss ? 'FOSS' : 'Free Proprietary',
+      licenseName: isFoss ? 'FOSS (F-Droid)' : 'Proprietary (Play Store)',
+      isOpenSource: isFoss,
+      minAndroidVersion: 'Unverified',
+      minSdk: 0,
+      latestVersion: fdroidVersion || (parsed.host === 'playstore' ? 'Play Store latest' : 'Latest'),
+      lastUpdated: foundOnFdroid ? 'F-Droid' : parsed.host === 'playstore' ? 'Google Play' : 'Unverified',
+      usesJetpackCompose: false,
+      zeroAdsZeroTrackers: isFoss,
+      md3eElements: [],
+      md3eHighlightNote:
+        'Connect the GitHub or GitLab source repository for deep Jetpack Compose, Material 3, and minSdk inspection.',
+      features: [
+        isFoss ? 'Verified F-Droid open-source package' : 'Google Play Store distribution',
+        ...(fdroidVersion ? [`Latest F-Droid version: ${fdroidVersion}`] : []),
+      ],
+      pros: [
+        ...(isFoss ? ['Open-source package distributed via F-Droid'] : []),
+        ...(parsed.host === 'playstore' ? ['Convenient Google Play installation & updates'] : []),
+      ],
+      cons: [
+        'minSdk and Material 3 code signals could not be scraped directly in static browser mode',
+        ...(!isFoss ? ['Closed-source Play Store listing'] : []),
+      ],
+      downloadLinks,
+      verificationNote:
+        parsed.host === 'playstore'
+          ? `Google Play link (${pkg})${foundOnFdroid ? ' · Also verified on F-Droid' : ' · Static browser mode'}`
+          : `F-Droid API v1 (${pkg})`,
+    };
+
+    const filterViolations: string[] = [];
+    if (query.licenseMode === 'strict-foss' && !isFoss) {
+      filterViolations.push(`Google Play app "${pkg}" is not verified on F-Droid as FOSS.`);
+    }
+
+    const submittedScore = scoreAppSimple(evaluatedApp, query);
+    let insertedRank = 1;
+    for (const app of existingApps) {
+      if (scoreAppSimple(app, query) >= submittedScore) insertedRank += 1;
+    }
+    insertedRank = Math.max(1, Math.min(existingApps.length + 1, insertedRank));
+    evaluatedApp.rank = insertedRank;
+
+    const topPickName = insertedRank === 1 ? evaluatedApp.name : existingApps[0]?.name || evaluatedApp.name;
+    return {
+      evaluatedApp,
+      insertedRank,
+      rankExplanation: `Placed at Rank #${insertedRank} using ${
+        foundOnFdroid ? 'F-Droid API verification' : 'store link metadata (static site mode)'
+      }.`,
+      topPickName,
+      topPickRationale: `${topPickName} leads based on verified license and available feature signals.`,
+      filterViolations,
+      sources: [{ title: `${parsed.host === 'playstore' ? 'Google Play' : 'F-Droid'}: ${evaluatedApp.name}`, url: parsed.normalizedUrl }],
+    };
   }
 
   let repoName = parsed.fullName.split('/')[1];
   let developer = parsed.fullName.split('/')[0];
-  let htmlUrl = `https://${parsed.host}.com/${parsed.fullName}`;
+  let htmlUrl = parsed.normalizedUrl;
   let description = '';
   let spdx = '';
   let stars = 0;
@@ -523,6 +736,7 @@ export async function evaluateRepoStatic(
   const pkgMatch = gradle.match(/applicationId\s*(?:=|\s)\s*["']([a-zA-Z0-9._-]+)["']/);
   const displayName = extractDisplayName(readme, repoName);
   const features = extractFeatureBullets(readme, description);
+  const screenshots = extractScreenshotsFromReadme(readme, rawBase);
 
   const downloadLinks: DownloadLink[] = [];
   if (apkUrl) {
@@ -578,6 +792,7 @@ export async function evaluateRepoStatic(
     ],
     downloadLinks,
     verificationNote: `Direct ${parsed.host === 'github' ? 'GitHub' : 'GitLab'} API (static site mode) · ${parsed.fullName} (${stars.toLocaleString()} stars)`,
+    ...(screenshots.length > 0 ? { screenshots } : {}),
   };
 
   const filterViolations: string[] = [];
@@ -622,4 +837,57 @@ export async function evaluateRepoStatic(
     filterViolations,
     sources: [{ title: `${parsed.host === 'github' ? 'GitHub' : 'GitLab'}: ${evaluatedApp.name}`, url: htmlUrl }],
   };
+}
+
+/**
+ * Shared client helper used by both AddRepoCard and ComparerView.
+ * Uses POST /api/evaluate-repo on the Express server and falls back seamlessly on GitHub Pages / static hosts.
+ */
+export async function fetchAppFromLink(
+  link: string,
+  query: ResearchQuery,
+  existingApps: AppRecommendation[]
+): Promise<StaticEvaluateRepoResponse> {
+  const trimmed = link.trim();
+  if (isGitHubPagesHost()) {
+    return evaluateRepoStatic(trimmed, query, existingApps);
+  }
+
+  try {
+    const response = await fetch('/api/evaluate-repo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repoUrl: trimmed,
+        query,
+        existingApps,
+      }),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const isStaticMissingApi =
+      response.status === 404 ||
+      response.status === 405 ||
+      !contentType.includes('application/json');
+
+    if (isStaticMissingApi) {
+      return evaluateRepoStatic(trimmed, query, existingApps);
+    }
+
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(
+        typeof data.error === 'string'
+          ? data.error
+          : `Could not evaluate app link (${response.status}).`
+      );
+    }
+
+    return data as StaticEvaluateRepoResponse;
+  } catch (err: unknown) {
+    if (err instanceof TypeError) {
+      return evaluateRepoStatic(trimmed, query, existingApps);
+    }
+    throw err;
+  }
 }

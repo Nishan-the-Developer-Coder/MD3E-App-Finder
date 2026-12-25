@@ -4,7 +4,7 @@ import { collection, doc, limit, onSnapshot, query as fsQuery, where } from 'fir
 import { AlertCircle, RotateCcw } from 'lucide-react';
 import type { SyncState } from './components/AccountSyncMenu.tsx';
 import { AiPromptBar } from './components/AiPromptBar.tsx';
-import { AskFinderView } from './components/AskFinderView.tsx';
+import { ComparerView } from './components/ComparerView.tsx';
 import { FilterForm } from './components/FilterForm.tsx';
 import { Header, type ActiveTab } from './components/Header.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
@@ -90,6 +90,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<ResearchResult | null>(null);
   const [showFilterForm, setShowFilterForm] = useState(true);
+  const [compareInitialLinks, setCompareInitialLinks] = useState<string[] | undefined>(undefined);
 
   const [savedApps, setSavedApps] = useState<SavedAppEntry[]>(() =>
     loadJsonStorage<SavedAppEntry[]>(SAVED_STORAGE_KEY, [])
@@ -806,9 +807,20 @@ export default function App() {
                     });
                   }
                 }}
-                onAskFinder={() => {
-                  setActiveTab('ask');
+                onOpenComparer={(prefillLinks) => {
+                  if (prefillLinks && prefillLinks.length >= 2) {
+                    setCompareInitialLinks(prefillLinks);
+                  }
+                  setActiveTab('compare');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onOpenPriorityMatcher={() => {
+                  setActiveTab('compare');
+                  setTimeout(() => {
+                    document
+                      .getElementById('priority-matcher')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 60);
                 }}
                 isBookmarked={isBookmarked}
                 onToggleBookmark={toggleBookmark}
@@ -817,14 +829,12 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'ask' && (
-          <AskFinderView
-            preferences={matcherPrefs}
-            onPreferencesChange={setMatcherPrefs}
+        {activeTab === 'compare' && (
+          <ComparerView
             currentResult={result}
             savedApps={savedApps}
-            isBookmarked={isBookmarked}
-            onToggleBookmark={toggleBookmark}
+            preferences={matcherPrefs}
+            onPreferencesChange={setMatcherPrefs}
             onJumpToAppInResults={(appName) => {
               const target = result?.apps.find(
                 (a) => a.name.toLowerCase() === appName.trim().toLowerCase()
@@ -839,10 +849,10 @@ export default function App() {
                 }, 60);
               }
             }}
-            onStartSearch={() => {
-              setActiveTab('finder');
-              setShowFilterForm(true);
-            }}
+            isBookmarked={isBookmarked}
+            onToggleBookmark={toggleBookmark}
+            initialLinks={compareInitialLinks}
+            onConsumedInitialLinks={() => setCompareInitialLinks(undefined)}
           />
         )}
 

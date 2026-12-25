@@ -1,8 +1,8 @@
-import { Bookmark, Compass, History, Moon, Sun, Target } from 'lucide-react';
+import { Bookmark, Columns2, Compass, History, Moon, Sun } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { AccountSyncMenu, type SyncState } from './AccountSyncMenu.tsx';
 
-export type ActiveTab = 'finder' | 'ask' | 'saved' | 'history';
+export type ActiveTab = 'finder' | 'compare' | 'saved' | 'history';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -27,7 +27,7 @@ const NAV_ITEMS: Array<{
   icon: typeof Compass;
 }> = [
   { id: 'finder', label: 'Finder', mobileLabel: 'Finder', icon: Compass },
-  { id: 'ask', label: 'Matcher', mobileLabel: 'Matcher', icon: Target },
+  { id: 'compare', label: 'Compare', mobileLabel: 'Compare', icon: Columns2 },
   { id: 'saved', label: 'Saved', mobileLabel: 'Saved', icon: Bookmark },
   { id: 'history', label: 'History', mobileLabel: 'History', icon: History },
 ];

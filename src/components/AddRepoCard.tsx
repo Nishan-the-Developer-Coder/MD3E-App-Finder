@@ -1,17 +1,7 @@
 import { useState } from 'react';
-import { AlertTriangle, GitBranch, Plus, X } from 'lucide-react';
+import { AlertTriangle, Link2, Plus, X } from 'lucide-react';
 import type { AppRecommendation, GroundedSource, ResearchResult } from '../types.ts';
-import { evaluateRepoStatic, isGitHubPagesHost } from '../utils/staticLiveSearch.ts';
-
-interface EvaluateRepoResponse {
-  evaluatedApp: AppRecommendation;
-  insertedRank: number;
-  rankExplanation: string;
-  topPickName: string;
-  topPickRationale: string;
-  filterViolations: string[];
-  sources: GroundedSource[];
-}
+import { fetchAppFromLink, type StaticEvaluateRepoResponse } from '../utils/staticLiveSearch.ts';
 
 interface AddRepoCardProps {
   result: ResearchResult;
@@ -20,13 +10,13 @@ interface AddRepoCardProps {
 }
 
 export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardProps) {
-  const [repoUrl, setRepoUrl] = useState('');
+  const [appLink, setAppLink] = useState('');
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [pendingMismatch, setPendingMismatch] = useState<EvaluateRepoResponse | null>(null);
+  const [pendingMismatch, setPendingMismatch] = useState<StaticEvaluateRepoResponse | null>(null);
 
   const insertAppIntoResult = (
-    payload: EvaluateRepoResponse,
+    payload: StaticEvaluateRepoResponse,
     mismatchNote?: string
   ) => {
     const submittedKey = (
@@ -35,7 +25,7 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
       payload.evaluatedApp.name
     ).toLowerCase();
 
-    // Avoid duplicate entry if re-evaluating the exact same repo
+    // Avoid duplicate entry if re-evaluating the exact same app/repo
     const existingWithoutDuplicate = result.apps.filter((app) => {
       const k = (app.packageName || app.repoUrl || app.name).toLowerCase();
       return (
@@ -89,22 +79,14 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
       reordered.find((a) => a.name === newApp.name && a.userSubmitted) ?? newApp;
 
     onApplyRankedApp(updatedResult, placedApp);
-    setRepoUrl('');
+    setAppLink('');
     setPendingMismatch(null);
     setErrorMsg(null);
   };
 
-  const applyEvaluationPayload = (payload: EvaluateRepoResponse) => {
-    if (payload.filterViolations && payload.filterViolations.length > 0) {
-      setPendingMismatch(payload);
-    } else {
-      insertAppIntoResult(payload);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = repoUrl.trim();
+    const trimmed = appLink.trim();
     if (!trimmed || isEvaluating) return;
 
     setIsEvaluating(true);
@@ -112,62 +94,15 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
     setPendingMismatch(null);
 
     try {
-      // Skip POST /api/evaluate-repo on GitHub Pages to avoid noisy 404/405 console errors
-      if (isGitHubPagesHost()) {
-        const staticPayload = await evaluateRepoStatic(trimmed, result.query, result.apps);
-        applyEvaluationPayload(staticPayload);
-        return;
+      const payload = await fetchAppFromLink(trimmed, result.query, result.apps);
+      if (payload.filterViolations && payload.filterViolations.length > 0) {
+        setPendingMismatch(payload);
+      } else {
+        insertAppIntoResult(payload);
       }
-
-      const response = await fetch('/api/evaluate-repo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          repoUrl: trimmed,
-          query: result.query,
-          existingApps: result.apps,
-        }),
-      });
-
-      const contentType = response.headers.get('content-type') || '';
-      const isStaticMissingApi =
-        response.status === 404 ||
-        response.status === 405 ||
-        !contentType.includes('application/json');
-
-      if (isStaticMissingApi) {
-        const staticPayload = await evaluateRepoStatic(trimmed, result.query, result.apps);
-        applyEvaluationPayload(staticPayload);
-        return;
-      }
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(
-          typeof data.error === 'string'
-            ? data.error
-            : `Could not evaluate repository (${response.status}).`
-        );
-      }
-
-      applyEvaluationPayload(data as EvaluateRepoResponse);
     } catch (err: unknown) {
-      if (err instanceof TypeError) {
-        try {
-          const staticPayload = await evaluateRepoStatic(trimmed, result.query, result.apps);
-          applyEvaluationPayload(staticPayload);
-          return;
-        } catch (fallbackErr: unknown) {
-          setErrorMsg(
-            fallbackErr instanceof Error
-              ? fallbackErr.message
-              : 'Unable to evaluate that repository link.'
-          );
-          return;
-        }
-      }
       setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to evaluate that repository link.'
+        err instanceof Error ? err.message : 'Unable to evaluate that app link.'
       );
     } finally {
       setIsEvaluating(false);
@@ -176,23 +111,23 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
 
   return (
     <section
-      aria-label="Add app from Git repository link"
+      aria-label="Add app from repo or store link"
       className="rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/60 p-4 sm:p-6"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-[var(--primary)]">Add to current list</p>
           <h2 className="mt-0.5 text-lg font-bold text-[var(--on-surface)] tracking-tight">
-            Research &amp; rank from a Git repo
+            Research &amp; rank from any app link
           </h2>
           <p className="mt-1 text-xs sm:text-sm text-[var(--on-surface-variant)] leading-relaxed">
-            Paste a public GitHub or GitLab link. We inspect its license, build.gradle minSdk, latest APK release, and README, then rank it against this list.
+            Paste a GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play link. We inspect its license, minSdk, features, and release details, then rank it against this list.
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close add repository form"
+          aria-label="Close add app form"
           className="min-h-[44px] min-w-[44px] -mt-1 -mr-1 shrink-0 rounded-full flex items-center justify-center text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] hover:text-[var(--on-surface)] transition-colors m3-ease cursor-pointer"
         >
           <X className="w-5 h-5" />
@@ -201,7 +136,7 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
 
       <form onSubmit={handleSubmit} className="mt-4 space-y-3">
         <div className="relative">
-          <GitBranch
+          <Link2
             className="w-4 h-4 text-[var(--on-surface-variant)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
           />
@@ -210,22 +145,26 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
             inputMode="url"
             autoCapitalize="none"
             autoCorrect="off"
-            value={repoUrl}
+            value={appLink}
             onChange={(e) => {
-              setRepoUrl(e.target.value);
+              setAppLink(e.target.value);
               if (errorMsg) setErrorMsg(null);
             }}
-            placeholder="github.com/owner/repo or owner/repo"
+            placeholder="GitHub, GitLab, F-Droid, or Google Play link"
             disabled={isEvaluating}
             required
-            aria-label="GitHub or GitLab repository URL"
+            aria-label="GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play URL"
             className="w-full min-h-[48px] pl-11 pr-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-base transition-colors m3-ease disabled:opacity-60"
           />
         </div>
 
+        <p className="text-[11px] sm:text-xs text-[var(--outline)] leading-relaxed">
+          Examples: <span className="font-mono">owner/repo</span> · <span className="font-mono">gitlab.com/org/app</span> · <span className="font-mono">f-droid.org/packages/org.example</span> · <span className="font-mono">play.google.com/store/apps/details?id=...</span>
+        </p>
+
         <button
           type="submit"
-          disabled={!repoUrl.trim() || isEvaluating}
+          disabled={!appLink.trim() || isEvaluating}
           className="w-full sm:w-auto min-h-[48px] px-5 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors m3-ease cursor-pointer"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
@@ -233,11 +172,11 @@ export function AddRepoCard({ result, onApplyRankedApp, onClose }: AddRepoCardPr
         </button>
       </form>
 
-      {/* Authentic mini MD3E wavy progress indicator while inspecting repo */}
+      {/* Authentic mini MD3E wavy progress indicator while inspecting link */}
       {isEvaluating && (
-        <div className="mt-4 pt-3 border-t border-[var(--outline-variant)]/40" role="progressbar" aria-label="Analyzing repository">
+        <div className="mt-4 pt-3 border-t border-[var(--outline-variant)]/40" role="progressbar" aria-label="Analyzing app link">
           <p className="text-xs text-[var(--on-surface-variant)] mb-2">
-            Checking license, minSdk in build.gradle, releases, and ranking against {result.apps.length} apps…
+            Checking license, minSdk, features, downloads, and ranking against {result.apps.length} apps…
           </p>
           <div className="w-full overflow-hidden py-1">
             <svg

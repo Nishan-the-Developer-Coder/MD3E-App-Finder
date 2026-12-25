@@ -25,12 +25,14 @@ import {
 } from '../utils/exportMarkdown.ts';
 import { AddRepoCard } from './AddRepoCard.tsx';
 import { ComparisonPanel } from './ComparisonPanel.tsx';
+import { ScreenshotsSection } from './ScreenshotsSection.tsx';
 
 interface ResultsViewProps {
   result: ResearchResult;
   onEditFilters: () => void;
   onUpdateResult: (updated: ResearchResult) => void;
-  onAskFinder: () => void;
+  onOpenComparer: (prefillLinks?: string[]) => void;
+  onOpenPriorityMatcher: () => void;
   isBookmarked: (app: AppRecommendation) => boolean;
   onToggleBookmark: (app: AppRecommendation, category: string) => void;
 }
@@ -39,11 +41,21 @@ function appKey(app: AppRecommendation): string {
   return (app.packageName || app.name).toLowerCase();
 }
 
+function linkForApp(app: AppRecommendation): string {
+  if (app.repoUrl) return app.repoUrl;
+  const fd = app.downloadLinks.find((l) => l.type === 'fdroid');
+  if (fd) return fd.url;
+  const ps = app.downloadLinks.find((l) => l.type === 'playstore');
+  if (ps) return ps.url;
+  return app.downloadLinks[0]?.url || '';
+}
+
 export function ResultsView({
   result,
   onEditFilters,
   onUpdateResult,
-  onAskFinder,
+  onOpenComparer,
+  onOpenPriorityMatcher,
   isBookmarked,
   onToggleBookmark,
 }: ResultsViewProps) {
@@ -181,16 +193,29 @@ export function ResultsView({
             }`}
           >
             <GitBranch className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Add repo</span>
+            <span>Add app</span>
           </button>
 
           <button
             type="button"
-            onClick={onAskFinder}
+            onClick={() => {
+              const sourceApps = selectedApps.length >= 2 ? selectedApps : result.apps.slice(0, 2);
+              const prefill = sourceApps.map(linkForApp).filter(Boolean);
+              onOpenComparer(prefill.length >= 2 ? prefill : undefined);
+            }}
             className="min-h-[44px] px-3 sm:px-4 rounded-full bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
           >
+            <Columns2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Compare links</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenPriorityMatcher}
+            className="col-span-2 sm:col-span-1 min-h-[44px] px-3 sm:px-4 rounded-full bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
+          >
             <Target className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Match</span>
+            <span>Match priority</span>
           </button>
 
           {selectedApps.length >= 2 && (
@@ -602,6 +627,9 @@ export function ResultsView({
                   )}
                 </div>
               )}
+
+              {/* Expandable Screenshots Gallery (only shown when available) */}
+              <ScreenshotsSection appName={app.name} screenshots={app.screenshots} />
 
               {/* Download Links & Compare Toggle */}
               <div className="mt-6 pt-5 border-t border-[var(--outline-variant)]/40 flex flex-wrap items-center gap-2">
