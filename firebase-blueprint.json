@@ -1,0 +1,231 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account root document keyed by Firebase Auth UID (no email PII duplicated in Firestore).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "User display name from Google profile."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional profile photo URL."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Synced UI theme preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile update."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "SavedAppDocument": {
+      "title": "SavedAppDocument",
+      "description": "A bookmarked Android app synced across the user's signed-in devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "appKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Normalized unique key for deduplication."
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Category under which the app was bookmarked."
+        },
+        "savedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "ISO date-time when the user bookmarked this app."
+        },
+        "app": {
+          "type": "object",
+          "description": "Structured AppRecommendation metadata object."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": ["ownerId", "appKey", "category", "savedAt", "app", "createdAt", "updatedAt"]
+    },
+    "HistoryDocument": {
+      "title": "HistoryDocument",
+      "description": "A saved search report synced across the user's signed-in devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Report identifier."
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "ISO date-time when the report was generated."
+        },
+        "query": {
+          "type": "object",
+          "description": "Structured ResearchQuery object."
+        },
+        "topPickName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Top ranked app name."
+        },
+        "topPickRationale": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Short rationale for the top pick."
+        },
+        "apps": {
+          "type": "array",
+          "description": "Bounded list of ranked AppRecommendation objects (max 15)."
+        },
+        "excludedNotes": {
+          "type": "array",
+          "description": "Bounded list of exclusion note strings (max 15)."
+        },
+        "searchQueriesUsed": {
+          "type": "array",
+          "description": "Bounded list of query strings executed (max 15)."
+        },
+        "sources": {
+          "type": "array",
+          "description": "Bounded list of grounded source objects (max 30)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "timestamp",
+        "query",
+        "topPickName",
+        "topPickRationale",
+        "apps",
+        "excludedNotes",
+        "searchQueriesUsed",
+        "sources",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatcherPreferencesDocument": {
+      "title": "MatcherPreferencesDocument",
+      "description": "User's synced Priority Matcher preferences and theme choice.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "priorities": {
+          "type": "object",
+          "description": "Map of PriorityId to prefer or must weight."
+        },
+        "customKeywords": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Comma-separated custom feature keywords."
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["current", "saved", "combined"],
+          "description": "Active matcher pool scope."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "UI theme preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": ["ownerId", "priorities", "customKeywords", "scope", "theme", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user root profile owned strictly by userId."
+    },
+    "/users/{userId}/savedApps/{appId}": {
+      "schema": { "$ref": "#/entities/SavedAppDocument" },
+      "description": "User's synced bookmarked Android apps (owner-only access)."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/HistoryDocument" },
+      "description": "User's synced search history reports (owner-only access)."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/MatcherPreferencesDocument" },
+      "description": "User's synced Priority Matcher and theme preferences document (prefId = 'matcher')."
+    }
+  }
+}

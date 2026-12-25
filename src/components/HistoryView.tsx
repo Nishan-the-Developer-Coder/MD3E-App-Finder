@@ -1,5 +1,9 @@
 import { ArrowRight, Search, Trash2 } from 'lucide-react';
-import type { ResearchResult } from '../types.ts';
+import {
+  formatMaterialTypeLabel,
+  formatMinAndroidLabel,
+  type ResearchResult,
+} from '../types.ts';
 
 interface HistoryViewProps {
   history: ResearchResult[];
@@ -87,9 +91,17 @@ export function HistoryView({
                   <span aria-hidden="true">·</span> {dateLabel}
                 </p>
                 <p className="mt-0.5 text-xs text-[var(--outline)]">
+                  {formatMaterialTypeLabel(item.query.materialType)}{' '}
+                  <span aria-hidden="true">·</span>{' '}
                   {item.query.licenseMode === 'strict-foss' ? 'Strict FOSS' : 'Free Non-FOSS allowed'}{' '}
                   <span aria-hidden="true">·</span>{' '}
-                  {item.query.androidSupport === 'strict-api-30' ? 'Android 11+ (API ≤ 30)' : 'Any Android'}
+                  {formatMinAndroidLabel(
+                    typeof item.query.minAndroidSdk === 'number'
+                      ? item.query.minAndroidSdk
+                      : item.query.androidSupport === 'any'
+                      ? 0
+                      : 30
+                  )}
                 </p>
               </button>
 

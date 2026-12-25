@@ -1,21 +1,59 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { collection, doc, limit, onSnapshot, query as fsQuery, where } from 'firebase/firestore';
 import { AlertCircle, RotateCcw } from 'lucide-react';
+import type { SyncState } from './components/AccountSyncMenu.tsx';
+import { AiPromptBar } from './components/AiPromptBar.tsx';
+import { AskFinderView } from './components/AskFinderView.tsx';
 import { FilterForm } from './components/FilterForm.tsx';
 import { Header, type ActiveTab } from './components/Header.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
 import { ResultsView } from './components/ResultsView.tsx';
 import { SavedView } from './components/SavedView.tsx';
 import { WavyProgress } from './components/WavyProgress.tsx';
-import type {
-  AppRecommendation,
-  ResearchQuery,
-  ResearchResult,
-  SavedAppEntry,
+import {
+  OperationType,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  testConnection,
+} from './lib/firebase.ts';
+import {
+  clearCloudHistory,
+  mergeLocalToCloud,
+  removeHistoryItem,
+  removeSavedApp,
+  upsertHistoryItem,
+  upsertPreferences,
+  upsertSavedApp,
+} from './lib/firebaseSync.ts';
+import {
+  normalizeQuery,
+  type AppRecommendation,
+  type MatcherPreferences,
+  type ResearchQuery,
+  type ResearchResult,
+  type SavedAppEntry,
 } from './types.ts';
+import { runStaticLiveSearch } from './utils/staticLiveSearch.ts';
 
 const SAVED_STORAGE_KEY = 'md3e-saved-apps-v1';
 const HISTORY_STORAGE_KEY = 'md3e-search-history-v1';
+const MATCHER_STORAGE_KEY = 'md3e-matcher-prefs-v1';
 const THEME_STORAGE_KEY = 'md3e-theme';
+
+const DEFAULT_MATCHER_PREFS: MatcherPreferences = {
+  priorities: {
+    md3e: 'prefer',
+    'dynamic-color': 'prefer',
+    features: 'prefer',
+    active: 'prefer',
+    foss: 'prefer',
+  },
+  customKeywords: '',
+  scope: 'current',
+};
 
 function loadJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -40,7 +78,8 @@ export default function App() {
   const [query, setQuery] = useState<ResearchQuery>({
     category: '',
     licenseMode: 'strict-foss',
-    androidSupport: 'strict-api-30',
+    materialType: 'any',
+    minAndroidSdk: 30,
     mustHaveFeatures: '',
   });
 
@@ -55,12 +94,205 @@ export default function App() {
   const [savedApps, setSavedApps] = useState<SavedAppEntry[]>(() =>
     loadJsonStorage<SavedAppEntry[]>(SAVED_STORAGE_KEY, [])
   );
-  const [history, setHistory] = useState<ResearchResult[]>(() =>
-    loadJsonStorage<ResearchResult[]>(HISTORY_STORAGE_KEY, [])
+  const [history, setHistory] = useState<ResearchResult[]>(() => {
+    const raw = loadJsonStorage<ResearchResult[]>(HISTORY_STORAGE_KEY, []);
+    return raw.map((item) => ({ ...item, query: normalizeQuery(item.query ?? {}) }));
+  });
+  const [matcherPrefs, setMatcherPrefs] = useState<MatcherPreferences>(() =>
+    loadJsonStorage<MatcherPreferences>(MATCHER_STORAGE_KEY, DEFAULT_MATCHER_PREFS)
   );
 
   const abortRef = useRef<AbortController | null>(null);
+  const prefsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const applyingRemotePrefsRef = useRef(false);
+  const localStateRef = useRef({
+    savedApps,
+    history,
+    matcherPrefs,
+    isDark,
+  });
 
+  useEffect(() => {
+    localStateRef.current = { savedApps, history, matcherPrefs, isDark };
+  }, [savedApps, history, matcherPrefs, isDark]);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState>('local');
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void testConnection();
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        setSyncState('local');
+        setSyncError(null);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const formatReadableSyncError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error) return parsed.error;
+    } catch {
+      // Keep raw
+    }
+    return raw;
+  };
+
+  const runMergeSync = useCallback(async (activeUser: User) => {
+    setSyncState('syncing');
+    setSyncError(null);
+    const snap = localStateRef.current;
+    try {
+      await mergeLocalToCloud(
+        activeUser,
+        snap.savedApps,
+        snap.history,
+        snap.matcherPrefs,
+        snap.isDark ? 'dark' : 'light'
+      );
+      setSyncState('synced');
+    } catch (err: unknown) {
+      setSyncState('error');
+      setSyncError(formatReadableSyncError(err));
+    }
+  }, []);
+
+  // Merge localStorage data on sign-in and subscribe to real-time updates (bounded queries)
+  useEffect(() => {
+    if (!authReady || !user) return;
+    const uid = user.uid;
+    let cancelled = false;
+    let mergeDone = false;
+
+    void runMergeSync(user).finally(() => {
+      mergeDone = true;
+    });
+
+    const savedPath = `users/${uid}/savedApps`;
+    const unsubSaved = onSnapshot(
+      fsQuery(collection(db, 'users', uid, 'savedApps'), where('ownerId', '==', uid), limit(100)),
+      (snapshot) => {
+        if (cancelled) return;
+        const remoteEntries: SavedAppEntry[] = snapshot.docs
+          .map((d) => {
+            const data = d.data();
+            if (!data.app || typeof data.app !== 'object') return null;
+            return {
+              savedAt: typeof data.savedAt === 'string' ? data.savedAt : new Date().toISOString(),
+              category: typeof data.category === 'string' ? data.category : '',
+              app: data.app as AppRecommendation,
+            };
+          })
+          .filter((e): e is SavedAppEntry => Boolean(e))
+          .sort((a, b) => (b.savedAt > a.savedAt ? 1 : -1));
+        if (!mergeDone && remoteEntries.length === 0 && localStateRef.current.savedApps.length > 0) {
+          return;
+        }
+        setSavedApps(remoteEntries);
+        setSyncState('synced');
+      },
+      (error) => {
+        setSyncState('error');
+        setSyncError(error.message);
+        handleFirestoreError(error, OperationType.LIST, savedPath);
+      }
+    );
+
+    const histPath = `users/${uid}/history`;
+    const unsubHistory = onSnapshot(
+      fsQuery(collection(db, 'users', uid, 'history'), where('ownerId', '==', uid), limit(25)),
+      (snapshot) => {
+        if (cancelled) return;
+        const remoteHistory: ResearchResult[] = snapshot.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: typeof data.id === 'string' ? data.id : d.id,
+              timestamp:
+                typeof data.timestamp === 'string' ? data.timestamp : new Date().toISOString(),
+              query: normalizeQuery((data.query ?? {}) as Partial<ResearchQuery>),
+              topPickName: typeof data.topPickName === 'string' ? data.topPickName : '',
+              topPickRationale:
+                typeof data.topPickRationale === 'string' ? data.topPickRationale : '',
+              apps: Array.isArray(data.apps) ? (data.apps as AppRecommendation[]) : [],
+              excludedNotes: Array.isArray(data.excludedNotes)
+                ? (data.excludedNotes as string[])
+                : [],
+              searchQueriesUsed: Array.isArray(data.searchQueriesUsed)
+                ? (data.searchQueriesUsed as string[])
+                : [],
+              sources: Array.isArray(data.sources)
+                ? (data.sources as Array<{ title: string; url: string }>)
+                : [],
+            };
+          })
+          .sort((a, b) => (b.timestamp > a.timestamp ? 1 : -1));
+        if (!mergeDone && remoteHistory.length === 0 && localStateRef.current.history.length > 0) {
+          return;
+        }
+        setHistory(remoteHistory);
+        setSyncState('synced');
+      },
+      (error) => {
+        setSyncState('error');
+        setSyncError(error.message);
+        handleFirestoreError(error, OperationType.LIST, histPath);
+      }
+    );
+
+    const prefPath = `users/${uid}/preferences/matcher`;
+    const unsubPrefs = onSnapshot(
+      doc(db, 'users', uid, 'preferences', 'matcher'),
+      (snap) => {
+        if (cancelled || !snap.exists()) return;
+        const data = snap.data();
+        applyingRemotePrefsRef.current = true;
+        setMatcherPrefs({
+          priorities:
+            data.priorities && typeof data.priorities === 'object'
+              ? (data.priorities as MatcherPreferences['priorities'])
+              : DEFAULT_MATCHER_PREFS.priorities,
+          customKeywords: typeof data.customKeywords === 'string' ? data.customKeywords : '',
+          scope:
+            data.scope === 'saved' || data.scope === 'combined' ? data.scope : 'current',
+        });
+        if (data.theme === 'dark' || data.theme === 'light') {
+          const darkVal = data.theme === 'dark';
+          setIsDark(darkVal);
+          document.documentElement.classList.toggle('dark', darkVal);
+          try {
+            localStorage.setItem(THEME_STORAGE_KEY, data.theme);
+          } catch {
+            // Ignore
+          }
+        }
+        setTimeout(() => {
+          applyingRemotePrefsRef.current = false;
+        }, 0);
+      },
+      (error) => {
+        setSyncState('error');
+        setSyncError(error.message);
+        handleFirestoreError(error, OperationType.GET, prefPath);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubSaved();
+      unsubHistory();
+      unsubPrefs();
+    };
+  }, [authReady, user, runMergeSync]);
+
+  // Always keep localStorage updated as instant cache and offline fallback
   useEffect(() => {
     try {
       localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedApps));
@@ -77,14 +309,70 @@ export default function App() {
     }
   }, [history]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(MATCHER_STORAGE_KEY, JSON.stringify(matcherPrefs));
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (!user || applyingRemotePrefsRef.current) return;
+    if (prefsDebounceRef.current) clearTimeout(prefsDebounceRef.current);
+    const uid = user.uid;
+    const themeVal: 'light' | 'dark' = localStateRef.current.isDark ? 'dark' : 'light';
+    prefsDebounceRef.current = setTimeout(() => {
+      void upsertPreferences(uid, matcherPrefs, themeVal).catch((err) => {
+        setSyncState('error');
+        setSyncError(formatReadableSyncError(err));
+      });
+    }, 1200);
+    return () => {
+      if (prefsDebounceRef.current) clearTimeout(prefsDebounceRef.current);
+    };
+  }, [matcherPrefs, user]);
+
+  const handleSignIn = async () => {
+    setSyncError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in could not complete.';
+      if (!/popup-closed-by-user/i.test(msg)) {
+        setSyncError(msg);
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    setSyncError(null);
+    try {
+      await signOut(auth);
+    } catch (err: unknown) {
+      setSyncError(err instanceof Error ? err.message : 'Could not sign out.');
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (!user) return;
+    await runMergeSync(user);
+  };
+
   const toggleTheme = () => {
     setIsDark((prev) => {
       const next = !prev;
+      const themeStr: 'light' | 'dark' = next ? 'dark' : 'light';
       document.documentElement.classList.toggle('dark', next);
       try {
-        localStorage.setItem(THEME_STORAGE_KEY, next ? 'dark' : 'light');
+        localStorage.setItem(THEME_STORAGE_KEY, themeStr);
       } catch {
         // Ignore
+      }
+      if (user) {
+        void upsertPreferences(user.uid, localStateRef.current.matcherPrefs, themeStr).catch(
+          (err) => {
+            setSyncState('error');
+            setSyncError(formatReadableSyncError(err));
+          }
+        );
       }
       return next;
     });
@@ -97,19 +385,29 @@ export default function App() {
 
   const toggleBookmark = (app: AppRecommendation, category: string) => {
     const key = appIdentityKey(app);
-    setSavedApps((prev) => {
-      if (prev.some((e) => appIdentityKey(e.app) === key)) {
-        return prev.filter((e) => appIdentityKey(e.app) !== key);
+    const alreadySaved = savedApps.some((e) => appIdentityKey(e.app) === key);
+    if (alreadySaved) {
+      setSavedApps((prev) => prev.filter((e) => appIdentityKey(e.app) !== key));
+      if (user) {
+        void removeSavedApp(user.uid, app).catch((err) => {
+          setSyncState('error');
+          setSyncError(formatReadableSyncError(err));
+        });
       }
-      return [
-        {
-          savedAt: new Date().toISOString(),
-          category,
-          app,
-        },
-        ...prev,
-      ];
-    });
+    } else {
+      const newEntry: SavedAppEntry = {
+        savedAt: new Date().toISOString(),
+        category,
+        app,
+      };
+      setSavedApps((prev) => [newEntry, ...prev]);
+      if (user) {
+        void upsertSavedApp(user.uid, newEntry).catch((err) => {
+          setSyncState('error');
+          setSyncError(formatReadableSyncError(err));
+        });
+      }
+    }
   };
 
   const cancelSearch = () => {
@@ -149,6 +447,34 @@ export default function App() {
         body: JSON.stringify(activeQuery),
         signal: controller.signal,
       });
+
+      const contentType = response.headers.get('content-type') || '';
+      const isStaticMissingApi =
+        response.status === 404 ||
+        response.status === 405 ||
+        (response.ok && contentType.includes('text/html'));
+
+      if (isStaticMissingApi) {
+        setStatusMessage(
+          `Running direct GitHub search for ${activeQuery.category.trim()} (static hosting mode)…`
+        );
+        const staticResult = await runStaticLiveSearch(activeQuery);
+        if (!controller.signal.aborted) {
+          setResult(staticResult);
+          setHistory((prev) => {
+            const filtered = prev.filter((item) => item.id !== staticResult.id);
+            return [staticResult, ...filtered].slice(0, 15);
+          });
+          if (user) {
+            void upsertHistoryItem(user.uid, staticResult).catch((err) => {
+              setSyncState('error');
+              setSyncError(formatReadableSyncError(err));
+            });
+          }
+          setIsLoading(false);
+        }
+        return;
+      }
 
       if (!response.ok) {
         let msg = `Search failed (${response.status}).`;
@@ -208,6 +534,12 @@ export default function App() {
             const filtered = prev.filter((item) => item.id !== finalResult.id);
             return [finalResult, ...filtered].slice(0, 15);
           });
+          if (user) {
+            void upsertHistoryItem(user.uid, finalResult).catch((err) => {
+              setSyncState('error');
+              setSyncError(formatReadableSyncError(err));
+            });
+          }
           setIsLoading(false);
         } else if (eventType === 'error') {
           receivedFinal = true;
@@ -241,6 +573,34 @@ export default function App() {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
       }
+      if (err instanceof TypeError) {
+        try {
+          const staticResult = await runStaticLiveSearch(activeQuery);
+          if (!controller.signal.aborted) {
+            setResult(staticResult);
+            setHistory((prev) => {
+              const filtered = prev.filter((item) => item.id !== staticResult.id);
+              return [staticResult, ...filtered].slice(0, 15);
+            });
+            if (user) {
+              void upsertHistoryItem(user.uid, staticResult).catch((err) => {
+                setSyncState('error');
+                setSyncError(formatReadableSyncError(err));
+              });
+            }
+            setIsLoading(false);
+          }
+          return;
+        } catch (fallbackErr: unknown) {
+          setErrorMessage(
+            fallbackErr instanceof Error
+              ? fallbackErr.message
+              : 'Unable to reach search APIs right now.'
+          );
+          setIsLoading(false);
+          return;
+        }
+      }
       setErrorMessage(
         err instanceof Error ? err.message : 'An unexpected error occurred while searching.'
       );
@@ -253,7 +613,7 @@ export default function App() {
   };
 
   const handleOpenHistoryItem = (item: ResearchResult) => {
-    setQuery(item.query);
+    setQuery(normalizeQuery(item.query ?? {}));
     setResult(item);
     setErrorMessage(null);
     setIsLoading(false);
@@ -276,6 +636,13 @@ export default function App() {
         historyCount={history.length}
         isDark={isDark}
         onToggleTheme={toggleTheme}
+        user={user}
+        authReady={authReady}
+        syncState={syncState}
+        syncError={syncError}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+        onSyncNow={handleSyncNow}
       />
 
       <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-12">
@@ -303,6 +670,16 @@ export default function App() {
                     </button>
                   )}
                 </div>
+
+                <AiPromptBar
+                  isSearching={isLoading}
+                  onApplyFilters={(nextQuery, runImmediately) => {
+                    setQuery(nextQuery);
+                    if (runImmediately) {
+                      void runResearch(nextQuery);
+                    }
+                  }}
+                />
 
                 <FilterForm
                   query={query}
@@ -394,12 +771,51 @@ export default function App() {
                   setHistory((prev) =>
                     prev.map((item) => (item.id === updated.id ? updated : item))
                   );
+                  if (user) {
+                    void upsertHistoryItem(user.uid, updated).catch((err) => {
+                      setSyncState('error');
+                      setSyncError(formatReadableSyncError(err));
+                    });
+                  }
+                }}
+                onAskFinder={() => {
+                  setActiveTab('ask');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 isBookmarked={isBookmarked}
                 onToggleBookmark={toggleBookmark}
               />
             )}
           </div>
+        )}
+
+        {activeTab === 'ask' && (
+          <AskFinderView
+            preferences={matcherPrefs}
+            onPreferencesChange={setMatcherPrefs}
+            currentResult={result}
+            savedApps={savedApps}
+            isBookmarked={isBookmarked}
+            onToggleBookmark={toggleBookmark}
+            onJumpToAppInResults={(appName) => {
+              const target = result?.apps.find(
+                (a) => a.name.toLowerCase() === appName.trim().toLowerCase()
+              );
+              setActiveTab('finder');
+              setShowFilterForm(false);
+              if (target) {
+                setTimeout(() => {
+                  document
+                    .getElementById(`app-card-${target.rank}`)
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 60);
+              }
+            }}
+            onStartSearch={() => {
+              setActiveTab('finder');
+              setShowFilterForm(true);
+            }}
+          />
         )}
 
         {activeTab === 'saved' && (
@@ -417,10 +833,24 @@ export default function App() {
           <HistoryView
             history={history}
             onOpenResult={handleOpenHistoryItem}
-            onDeleteResult={(id) =>
-              setHistory((prev) => prev.filter((item) => item.id !== id))
-            }
-            onClearHistory={() => setHistory([])}
+            onDeleteResult={(id) => {
+              setHistory((prev) => prev.filter((item) => item.id !== id));
+              if (user) {
+                void removeHistoryItem(user.uid, id).catch((err) => {
+                  setSyncState('error');
+                  setSyncError(formatReadableSyncError(err));
+                });
+              }
+            }}
+            onClearHistory={() => {
+              setHistory([]);
+              if (user) {
+                void clearCloudHistory(user.uid).catch((err) => {
+                  setSyncState('error');
+                  setSyncError(formatReadableSyncError(err));
+                });
+              }
+            }}
             onStartSearch={() => {
               setActiveTab('finder');
               setShowFilterForm(true);

@@ -1,5 +1,10 @@
-import { ArrowRight, Search } from 'lucide-react';
-import type { AndroidSupportMode, LicenseMode, ResearchQuery } from '../types.ts';
+import { ArrowRight, ChevronDown, Search } from 'lucide-react';
+import {
+  ANDROID_VERSION_OPTIONS,
+  MATERIAL_TYPE_OPTIONS,
+  type LicenseMode,
+  type ResearchQuery,
+} from '../types.ts';
 
 interface FilterFormProps {
   query: ResearchQuery;
@@ -18,6 +23,8 @@ const SUGGESTED_CATEGORIES = [
   'Gallery',
   'Notes',
 ];
+
+const QUICK_ANDROID_SDKS = [0, 26, 28, 29, 30, 31];
 
 const FEATURE_SUGGESTIONS = [
   'Shizuku support',
@@ -65,7 +72,7 @@ export function FilterForm({
           App category or field
         </label>
         <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-          Enter any Android app category to research across GitHub, F-Droid, IzzyOnDroid, and Google Play.
+          Enter any Android app category to research across GitHub, F-Droid, and IzzyOnDroid.
         </p>
         <div className="mt-3 relative">
           <Search
@@ -105,8 +112,48 @@ export function FilterForm({
         </div>
       </div>
 
-      {/* License Preference Segmented Control */}
+      {/* Material Design Type Selector */}
       <div className="mt-7 pt-6 border-t border-[var(--outline-variant)]/40">
+        <span className="block text-sm font-semibold text-[var(--on-surface)]">
+          Material Design type
+        </span>
+        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
+          Focus on Material You palettes, standard Material 3, or Material 3 Expressive components.
+        </p>
+        <div
+          className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[var(--surface-container-high)]"
+          role="radiogroup"
+          aria-label="Material Design type"
+        >
+          {MATERIAL_TYPE_OPTIONS.map((opt) => {
+            const selected = query.materialType === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => onChange({ ...query, materialType: opt.value })}
+                className={`min-h-[54px] px-4 py-2.5 rounded-xl text-left transition-all m3-ease cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] ${
+                  selected
+                    ? 'bg-[var(--surface-container-lowest)] text-[var(--on-surface)] shadow-sm'
+                    : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
+                }`}
+              >
+                <span className="block text-sm font-semibold leading-snug">
+                  {opt.title}
+                </span>
+                <span className="block mt-0.5 text-xs text-[var(--on-surface-variant)] leading-snug">
+                  {opt.desc}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* License Preference Segmented Control */}
+      <div className="mt-6">
         <span className="block text-sm font-semibold text-[var(--on-surface)]">
           License preference
         </span>
@@ -155,50 +202,54 @@ export function FilterForm({
         </div>
       </div>
 
-      {/* Android Version Compatibility Segmented Control */}
+      {/* Minimum Android Version Selector */}
       <div className="mt-6">
-        <span className="block text-sm font-semibold text-[var(--on-surface)]">
-          Android version compatibility
-        </span>
-        <div
-          className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[var(--surface-container-high)]"
-          role="radiogroup"
-          aria-label="Android version compatibility"
+        <label
+          htmlFor="min-android-select"
+          className="block text-sm font-semibold text-[var(--on-surface)]"
         >
-          {(
-            [
-              {
-                value: 'strict-api-30' as AndroidSupportMode,
-                title: 'Strict Android 11+ support',
-                desc: 'Verified minSdk 30 or lower (API ≤ 30)',
-              },
-              {
-                value: 'any' as AndroidSupportMode,
-                title: 'Any Android version',
-                desc: 'Includes Android 12+ / API 31+ exclusive apps',
-              },
-            ] as const
-          ).map((opt) => {
-            const selected = query.androidSupport === opt.value;
+          Minimum Android version
+        </label>
+        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
+          Filter to apps that run on your Android version or older (app minSdk ≤ selected API).
+        </p>
+
+        <div className="mt-2.5 relative">
+          <select
+            id="min-android-select"
+            value={query.minAndroidSdk}
+            onChange={(e) => onChange({ ...query, minAndroidSdk: Number(e.target.value) })}
+            className="w-full min-h-[48px] pl-4 pr-10 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-sm sm:text-base font-medium appearance-none transition-colors m3-ease cursor-pointer"
+          >
+            {ANDROID_VERSION_OPTIONS.map((opt) => (
+              <option key={opt.sdk} value={opt.sdk}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            className="w-4 h-4 text-[var(--on-surface-variant)] absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap gap-2" role="group" aria-label="Quick Android version picks">
+          {QUICK_ANDROID_SDKS.map((sdk) => {
+            const opt = ANDROID_VERSION_OPTIONS.find((o) => o.sdk === sdk);
+            if (!opt) return null;
+            const active = query.minAndroidSdk === sdk;
             return (
               <button
-                key={opt.value}
+                key={sdk}
                 type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => onChange({ ...query, androidSupport: opt.value })}
-                className={`min-h-[56px] px-4 py-3 rounded-xl text-left transition-all m3-ease cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] ${
-                  selected
-                    ? 'bg-[var(--surface-container-lowest)] text-[var(--on-surface)] shadow-sm'
-                    : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
+                onClick={() => onChange({ ...query, minAndroidSdk: sdk })}
+                className={`min-h-[34px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer tabular-nums ${
+                  active
+                    ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] font-semibold'
+                    : 'bg-[var(--surface-container-high)] text-[var(--on-surface-variant)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)]'
                 }`}
               >
-                <span className="block text-sm font-semibold leading-snug">
-                  {opt.title}
-                </span>
-                <span className="block mt-0.5 text-xs text-[var(--on-surface-variant)] leading-snug">
-                  {opt.desc}
-                </span>
+                {opt.sdk === 0 ? 'Any' : `Android ${opt.shortLabel}`}
               </button>
             );
           })}

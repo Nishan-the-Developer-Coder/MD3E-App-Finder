@@ -1,4 +1,10 @@
-import type { AppRecommendation, ResearchResult, SavedAppEntry } from '../types.ts';
+import {
+  formatMaterialTypeLabel,
+  formatMinAndroidLabel,
+  type AppRecommendation,
+  type ResearchResult,
+  type SavedAppEntry,
+} from '../types.ts';
 
 export function hasDynamicColorSupport(app: AppRecommendation): boolean {
   const combined = [
@@ -46,10 +52,14 @@ function formatLicenseLabel(mode: ResearchResult['query']['licenseMode']): strin
     : 'Include Free Non-FOSS (Zero ads & trackers)';
 }
 
-function formatAndroidLabel(mode: ResearchResult['query']['androidSupport']): string {
-  return mode === 'strict-api-30'
-    ? 'Strict Android 11+ Support (minSdk ≤ 30)'
-    : 'Any Android Version (includes API 31+)';
+function formatAndroidLabel(query: ResearchResult['query']): string {
+  const sdk =
+    typeof query.minAndroidSdk === 'number'
+      ? query.minAndroidSdk
+      : query.androidSupport === 'any'
+      ? 0
+      : 30;
+  return formatMinAndroidLabel(sdk);
 }
 
 function sanitizeFilename(input: string): string {
@@ -72,8 +82,9 @@ export function generateResearchMarkdown(result: ResearchResult): string {
   lines.push(`# MD3E App Finder: ${result.query.category}`);
   lines.push('');
   lines.push(`- **Generated:** ${dateStr}`);
+  lines.push(`- **Material Design Type:** ${formatMaterialTypeLabel(result.query.materialType)}`);
   lines.push(`- **License Filter:** ${formatLicenseLabel(result.query.licenseMode)}`);
-  lines.push(`- **Android Compatibility:** ${formatAndroidLabel(result.query.androidSupport)}`);
+  lines.push(`- **Minimum Android:** ${formatAndroidLabel(result.query)}`);
   if (result.query.mustHaveFeatures.trim()) {
     lines.push(`- **Must-Have Features:** ${result.query.mustHaveFeatures.trim()}`);
   }

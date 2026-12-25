@@ -1,0 +1,369 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidOptionalString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidStringList(val, maxSize) {
+      return val is list &&
+        val.size() <= maxSize &&
+        (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidAppMap(appData) {
+      return appData is map &&
+        appData.keys().hasAll([
+          'rank',
+          'name',
+          'developer',
+          'packageName',
+          'summary',
+          'licenseType',
+          'licenseName',
+          'isOpenSource',
+          'minAndroidVersion',
+          'minSdk',
+          'latestVersion',
+          'lastUpdated',
+          'usesJetpackCompose',
+          'zeroAdsZeroTrackers',
+          'md3eElements',
+          'md3eHighlightNote',
+          'features',
+          'pros',
+          'cons',
+          'downloadLinks',
+          'verificationNote'
+        ]) &&
+        appData.keys().hasOnly([
+          'rank',
+          'name',
+          'developer',
+          'packageName',
+          'summary',
+          'licenseType',
+          'licenseName',
+          'isOpenSource',
+          'repoUrl',
+          'minAndroidVersion',
+          'minSdk',
+          'latestVersion',
+          'lastUpdated',
+          'usesJetpackCompose',
+          'zeroAdsZeroTrackers',
+          'md3eElements',
+          'md3eHighlightNote',
+          'features',
+          'pros',
+          'cons',
+          'downloadLinks',
+          'verificationNote',
+          'userSubmitted',
+          'filterMismatch',
+          'rankExplanation'
+        ]) &&
+        appData.rank is number && appData.rank >= 0 && appData.rank <= 100 &&
+        appData.name is string && appData.name.size() >= 1 && appData.name.size() <= 160 &&
+        appData.developer is string && appData.developer.size() <= 160 &&
+        appData.packageName is string && appData.packageName.size() <= 200 &&
+        appData.summary is string && appData.summary.size() <= 1500 &&
+        appData.licenseType in ['FOSS', 'Free Proprietary'] &&
+        appData.licenseName is string && appData.licenseName.size() <= 120 &&
+        appData.isOpenSource is bool &&
+        (!('repoUrl' in appData) || isValidOptionalString(appData.repoUrl, 500)) &&
+        appData.minAndroidVersion is string && appData.minAndroidVersion.size() <= 60 &&
+        appData.minSdk is number && appData.minSdk >= 0 && appData.minSdk <= 40 &&
+        appData.latestVersion is string && appData.latestVersion.size() <= 80 &&
+        appData.lastUpdated is string && appData.lastUpdated.size() <= 80 &&
+        appData.usesJetpackCompose is bool &&
+        appData.zeroAdsZeroTrackers is bool &&
+        isValidStringList(appData.md3eElements, 12) &&
+        appData.md3eHighlightNote is string && appData.md3eHighlightNote.size() <= 600 &&
+        isValidStringList(appData.features, 20) &&
+        isValidStringList(appData.pros, 12) &&
+        isValidStringList(appData.cons, 12) &&
+        appData.downloadLinks is list && appData.downloadLinks.size() <= 10 &&
+        (appData.downloadLinks.size() == 0 || appData.downloadLinks[0] is map) &&
+        appData.verificationNote is string && appData.verificationNote.size() <= 600 &&
+        (!('userSubmitted' in appData) || appData.userSubmitted is bool) &&
+        (!('filterMismatch' in appData) || isValidOptionalString(appData.filterMismatch, 600)) &&
+        (!('rankExplanation' in appData) || isValidOptionalString(appData.rankExplanation, 600));
+    }
+
+    function isValidQueryMap(queryData) {
+      return queryData is map &&
+        queryData.keys().hasAll([
+          'category',
+          'licenseMode',
+          'materialType',
+          'minAndroidSdk',
+          'mustHaveFeatures'
+        ]) &&
+        queryData.keys().hasOnly([
+          'category',
+          'licenseMode',
+          'materialType',
+          'minAndroidSdk',
+          'mustHaveFeatures'
+        ]) &&
+        queryData.category is string && queryData.category.size() >= 1 && queryData.category.size() <= 120 &&
+        queryData.licenseMode in ['strict-foss', 'include-free-non-foss'] &&
+        queryData.materialType in ['any', 'material-you', 'material-3', 'material-3-expressive'] &&
+        queryData.minAndroidSdk is number && queryData.minAndroidSdk >= 0 && queryData.minAndroidSdk <= 40 &&
+        queryData.mustHaveFeatures is string && queryData.mustHaveFeatures.size() <= 300;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'theme', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || isValidOptionalString(data.photoURL, 500)) &&
+        (!('theme' in data) || data.theme in ['light', 'dark']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedApp(data, userId) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'appKey', 'category', 'savedAt', 'app', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'appKey', 'category', 'savedAt', 'app', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.appKey is string && data.appKey.size() >= 1 && data.appKey.size() <= 200 &&
+        data.category is string && data.category.size() <= 120 &&
+        data.savedAt is string && data.savedAt.size() <= 64 &&
+        isValidAppMap(data.app) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryDoc(data, userId) {
+      return data is map &&
+        data.keys().hasAll([
+          'ownerId',
+          'id',
+          'timestamp',
+          'query',
+          'topPickName',
+          'topPickRationale',
+          'apps',
+          'excludedNotes',
+          'searchQueriesUsed',
+          'sources',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'id',
+          'timestamp',
+          'query',
+          'topPickName',
+          'topPickRationale',
+          'apps',
+          'excludedNotes',
+          'searchQueriesUsed',
+          'sources',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.id is string && isValidId(data.id) &&
+        data.timestamp is string && data.timestamp.size() <= 64 &&
+        isValidQueryMap(data.query) &&
+        data.topPickName is string && data.topPickName.size() <= 120 &&
+        data.topPickRationale is string && data.topPickRationale.size() <= 1500 &&
+        data.apps is list && data.apps.size() <= 15 &&
+        (data.apps.size() == 0 || data.apps[0] is map) &&
+        isValidStringList(data.excludedNotes, 15) &&
+        isValidStringList(data.searchQueriesUsed, 15) &&
+        data.sources is list && data.sources.size() <= 30 &&
+        (data.sources.size() == 0 || data.sources[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'priorities', 'customKeywords', 'scope', 'theme', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'priorities', 'customKeywords', 'scope', 'theme', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.priorities is map &&
+        data.priorities.keys().hasOnly([
+          'md3e',
+          'dynamic-color',
+          'android-11',
+          'features',
+          'active',
+          'foss',
+          'direct-apk',
+          'widgets',
+          'offline-light',
+          'privacy'
+        ]) &&
+        data.customKeywords is string && data.customKeywords.size() <= 300 &&
+        data.scope in ['current', 'saved', 'combined'] &&
+        data.theme in ['light', 'dark'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Private User Profile Document
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'theme', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Synced Bookmarked Apps
+      match /savedApps/{appId} {
+        allow get: if isValidId(userId) && isValidId(appId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(appId) &&
+          isValidSavedApp(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(appId) &&
+          isValidSavedApp(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['appKey', 'category', 'savedAt', 'app', 'updatedAt']) &&
+          parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(appId);
+      }
+
+      // Synced Search History Reports
+      match /history/{historyId} {
+        allow get: if isValidId(userId) && isValidId(historyId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(historyId) &&
+          isValidHistoryDoc(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(historyId) &&
+          isValidHistoryDoc(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'timestamp',
+            'query',
+            'topPickName',
+            'topPickRationale',
+            'apps',
+            'excludedNotes',
+            'searchQueriesUsed',
+            'sources',
+            'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(historyId);
+      }
+
+      // Synced Priority Matcher & Theme Preferences
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          prefId == 'matcher' &&
+          isValidPreferences(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          prefId == 'matcher' &&
+          isValidPreferences(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'priorities',
+            'customKeywords',
+            'scope',
+            'theme',
+            'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && prefId == 'matcher';
+      }
+    }
+  }
+}

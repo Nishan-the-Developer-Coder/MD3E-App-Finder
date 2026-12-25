@@ -10,8 +10,14 @@ import {
   ExternalLink,
   GitBranch,
   SlidersHorizontal,
+  Target,
 } from 'lucide-react';
-import type { AppRecommendation, ResearchResult } from '../types.ts';
+import {
+  formatMaterialTypeLabel,
+  formatMinAndroidLabel,
+  type AppRecommendation,
+  type ResearchResult,
+} from '../types.ts';
 import {
   generateResearchMarkdown,
   hasDynamicColorSupport,
@@ -24,6 +30,7 @@ interface ResultsViewProps {
   result: ResearchResult;
   onEditFilters: () => void;
   onUpdateResult: (updated: ResearchResult) => void;
+  onAskFinder: () => void;
   isBookmarked: (app: AppRecommendation) => boolean;
   onToggleBookmark: (app: AppRecommendation, category: string) => void;
 }
@@ -36,6 +43,7 @@ export function ResultsView({
   result,
   onEditFilters,
   onUpdateResult,
+  onAskFinder,
   isBookmarked,
   onToggleBookmark,
 }: ResultsViewProps) {
@@ -95,8 +103,14 @@ export function ResultsView({
 
   const licenseSummary =
     result.query.licenseMode === 'strict-foss' ? 'Strict FOSS Only' : 'Free Non-FOSS Included';
-  const androidSummary =
-    result.query.androidSupport === 'strict-api-30' ? 'Android 11+ (API ≤ 30)' : 'Any Android Version';
+  const materialSummary = formatMaterialTypeLabel(result.query.materialType);
+  const androidSummary = formatMinAndroidLabel(
+    typeof result.query.minAndroidSdk === 'number'
+      ? result.query.minAndroidSdk
+      : result.query.androidSupport === 'any'
+      ? 0
+      : 30
+  );
 
   return (
     <div className="space-y-7 pb-24">
@@ -105,7 +119,8 @@ export function ResultsView({
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs font-medium text-[var(--on-surface-variant)]">
-              {licenseSummary} <span aria-hidden="true">·</span> {androidSummary}
+              {materialSummary} <span aria-hidden="true">·</span> {licenseSummary}{' '}
+              <span aria-hidden="true">·</span> {androidSummary}
               {result.query.mustHaveFeatures.trim() && (
                 <>
                   {' '}
@@ -167,6 +182,15 @@ export function ResultsView({
           >
             <GitBranch className="w-4 h-4" aria-hidden="true" />
             <span>Add from repo</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onAskFinder}
+            className="min-h-[44px] px-4 rounded-full bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
+          >
+            <Target className="w-4 h-4" aria-hidden="true" />
+            <span>Match priorities</span>
           </button>
 
           {selectedApps.length >= 2 && (
