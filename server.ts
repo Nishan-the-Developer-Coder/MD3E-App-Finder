@@ -1294,6 +1294,134 @@ app.post('/api/ai-suggest', async (req, res) => {
   }
 });
 
+interface GoogleGroundedDiscovery {
+  citedSources: Array<{ title: string; url: string }>;
+  appLinks: ParsedAppSource[];
+  note?: string;
+}
+
+async function searchAppsWithGoogleGrounding(params: {
+  category: string;
+  materialType: MaterialType;
+  licenseMode: 'strict-foss' | 'include-free-non-foss';
+  minAndroidSdk: number;
+  mustHaveFeatures: string;
+}): Promise<GoogleGroundedDiscovery> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    return { citedSources: [], appLinks: [] };
+  }
+
+  const materialDesc =
+    params.materialType === 'material-3-expressive'
+      ? 'Material 3 Expressive (MD3E, expressive motion, wavy indicators, floating toolbars)'
+      : params.materialType === 'material-you'
+      ? 'Material You (Monet dynamic color theming)'
+      : params.materialType === 'material-3'
+      ? 'Material 3 / Jetpack Compose'
+      : 'Material 3, Material You, or Material 3 Expressive';
+
+  const licenseDesc =
+    params.licenseMode === 'strict-foss'
+      ? 'strictly open-source (FOSS) apps hosted on GitHub, GitLab, F-Droid, or IzzyOnDroid'
+      : 'FOSS or free ad-free zero-tracker apps on GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play Store';
+
+  const androidDesc =
+    params.minAndroidSdk > 0
+      ? `Compatible with ${sdkToAndroidLabel(params.minAndroidSdk)} (minSdk <= ${params.minAndroidSdk}) or older if known.`
+      : 'Any Android version.';
+
+  const promptLines = [
+    `Find up to 10 real, currently active Android apps in the "${params.category}" category matching:`,
+    `- Design: ${materialDesc}`,
+    `- License/Distribution: ${licenseDesc}`,
+    `- Android compatibility: ${androidDesc}`,
+    ...(params.mustHaveFeatures.trim()
+      ? [`- Extra features: ${params.mustHaveFeatures.trim()}`]
+      : []),
+    '',
+    'For each app, include its exact direct URL (github.com/owner/repo, gitlab.com/..., f-droid.org/packages/..., apt.izzysoft.de/fdroid/index/apk/..., or play.google.com/store/apps/details?id=...).',
+    'Prioritize real, well-maintained apps over blog posts or libraries.',
+  ];
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input: promptLines.join('\n'),
+        tools: [{ type: 'google_search' }],
+        generation_config: { thinking_level: 'low' },
+        store: false,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Google Search request timed out')), 18000);
+      }),
+    ]);
+
+    const citedSources: Array<{ title: string; url: string }> = [];
+    const seenUrls = new Set<string>();
+    const addCitation = (url: string, title?: string) => {
+      if (!isSafeHttpUrl(url) || seenUrls.has(url)) return;
+      seenUrls.add(url);
+      citedSources.push({ title: (title || url).slice(0, 120), url });
+    };
+
+    for (const step of interaction.steps ?? []) {
+      if (step.type === 'model_output') {
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') {
+            for (const ann of block.annotations ?? []) {
+              if (ann.type === 'url_citation' && ann.url) {
+                addCitation(ann.url, ann.title);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const rawText = interaction.output_text || '';
+    const candidateUrls = new Set<string>();
+    for (const m of rawText.matchAll(/https?:\/\/[^\s)>"'\]]+/gi)) {
+      candidateUrls.add(m[0].replace(/[.,;:!?]+$/, ''));
+    }
+    for (const src of citedSources) {
+      candidateUrls.add(src.url);
+    }
+
+    const seenAppKeys = new Set<string>();
+    const appLinks: ParsedAppSource[] = [];
+    for (const u of candidateUrls) {
+      const parsed = parseAllowedAppSource(u);
+      if (!parsed) continue;
+      // Skip non-app GitHub/GitLab top-level pages or noisy paths
+      if (
+        (parsed.provider === 'github' || parsed.provider === 'gitlab') &&
+        /\/(topics|search|explore|features|issues|wiki|settings|orgs)$/i.test(parsed.pathSlug)
+      ) {
+        continue;
+      }
+      const key = `${parsed.provider}:${parsed.pathSlug.toLowerCase()}`;
+      if (seenAppKeys.has(key)) continue;
+      seenAppKeys.add(key);
+      appLinks.push(parsed);
+      if (appLinks.length >= 8) break;
+    }
+
+    return { citedSources, appLinks };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      citedSources: [],
+      appLinks: [],
+      note: `Google Search step skipped (${msg.slice(0, 120)})`,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 app.post('/api/research', async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const category = typeof body.category === 'string' ? body.category.trim().slice(0, 120) : '';
@@ -1370,7 +1498,19 @@ app.post('/api/research', async (req, res) => {
       `${category} android compose ${cleanMust}`.trim(),
     ];
 
+    const hasGemini = Boolean(getGeminiClient());
+    const googleSearchQueryLabel = [
+      category,
+      'android',
+      materialType === 'any' ? 'material 3' : materialType.replace(/-/g, ' '),
+      licenseMode === 'strict-foss' ? 'FOSS' : 'free ad-free',
+      cleanMust,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
     const queriesUsed = [
+      ...(hasGemini ? [`Google Search: ${googleSearchQueryLabel}`] : []),
       ...ghQueries.map((q) => `GitHub: ${q}`),
       `F-Droid: ${category}`,
     ];
@@ -1381,10 +1521,12 @@ app.post('/api/research', async (req, res) => {
 
     sendEvent('status', {
       phase: 'searching',
-      message: `Searching GitHub repositories and F-Droid index for "${category}" apps…`,
+      message: hasGemini
+        ? `Running Google Search alongside GitHub and F-Droid for "${category}" apps…`
+        : `Searching GitHub repositories and F-Droid index for "${category}" apps…`,
     });
 
-    const [ghResponses, fdroidRes] = await Promise.all([
+    const [ghResponses, fdroidRes, googleRes] = await Promise.all([
       Promise.all(
         ghQueries.map((q) =>
           fetchJsonWithTimeout<GitHubSearchResponse>(
@@ -1397,6 +1539,15 @@ app.post('/api/research', async (req, res) => {
         `https://search.f-droid.org/api/search_apps?q=${encodeURIComponent(category)}`,
         DEFAULT_HEADERS
       ),
+      hasGemini
+        ? searchAppsWithGoogleGrounding({
+            category,
+            materialType,
+            licenseMode,
+            minAndroidSdk,
+            mustHaveFeatures,
+          })
+        : Promise.resolve<GoogleGroundedDiscovery>({ citedSources: [], appLinks: [] }),
     ]);
 
     const anyRateLimited = ghResponses.some((r) => r.rateLimited);
@@ -1503,6 +1654,64 @@ app.post('/api/research', async (req, res) => {
       });
     }
 
+    // Add Google Search grounded citations & resolve discovered app links in parallel
+    for (const src of googleRes.citedSources) {
+      if (!sourcesMap.has(src.url)) {
+        sourcesMap.set(src.url, { title: src.title, url: src.url });
+      }
+    }
+
+    if (googleRes.appLinks.length > 0 && !clientClosed) {
+      const existingKeys = new Set<string>();
+      for (const c of candidates) {
+        if (c.fullName) existingKeys.add(`${c.provider}:${c.fullName.toLowerCase()}`);
+        if (c.packageName) existingKeys.add(`pkg:${c.packageName.toLowerCase()}`);
+      }
+      const newGoogleLinks = googleRes.appLinks
+        .filter((link) => {
+          if (link.provider === 'github' || link.provider === 'gitlab') {
+            return !existingKeys.has(`${link.provider}:${link.pathSlug.toLowerCase()}`);
+          }
+          return !existingKeys.has(`pkg:${link.pathSlug.toLowerCase()}`);
+        })
+        .slice(0, 6);
+
+      if (newGoogleLinks.length > 0) {
+        sendEvent('status', {
+          phase: 'searching',
+          message: `Verifying ${newGoogleLinks.length} apps discovered via Google Search…`,
+        });
+        const resolvedGoogle = await Promise.allSettled(
+          newGoogleLinks.map(async (parsed) => {
+            if (parsed.provider === 'github' || parsed.provider === 'gitlab') {
+              const r = await resolveGitHubOrGitLabCandidate(
+                parsed.provider,
+                parsed.pathSlug,
+                parsed.normalizedUrl
+              );
+              return r.candidate ?? null;
+            }
+            if (parsed.provider === 'fdroid') {
+              return resolveFDroidCandidate(parsed.pathSlug, parsed.izzyUrl);
+            }
+            return resolvePlayStoreCandidate(parsed.pathSlug, parsed.normalizedUrl);
+          })
+        );
+
+        for (const outcome of resolvedGoogle) {
+          if (outcome.status !== 'fulfilled' || !outcome.value) continue;
+          const gc = outcome.value;
+          const dupPkg = gc.packageName && candidates.some((c) => c.packageName === gc.packageName);
+          const dupName = gc.fullName && candidates.some((c) => c.fullName?.toLowerCase() === gc.fullName?.toLowerCase());
+          if (dupPkg || dupName) continue;
+          candidates.push(gc);
+          if (gc.repoUrl) sourcesMap.set(gc.repoUrl, { title: `${gc.provider === 'gitlab' ? 'GitLab' : 'GitHub'}: ${gc.fullName || gc.displayName}`, url: gc.repoUrl });
+          if (gc.fdroidUrl) sourcesMap.set(gc.fdroidUrl, { title: `F-Droid: ${gc.displayName}`, url: gc.fdroidUrl });
+          if (gc.playStoreUrl) sourcesMap.set(gc.playStoreUrl, { title: `Google Play: ${gc.displayName}`, url: gc.playStoreUrl });
+        }
+      }
+    }
+
     if (clientClosed) return;
 
     sendEvent('status', {
@@ -1570,11 +1779,11 @@ app.post('/api/research', async (req, res) => {
       return b.score - a.score;
     });
 
-    const topCandidates = scoredPassing.slice(0, 5);
+    const topCandidates = scoredPassing.slice(0, 8);
     if (topCandidates.length === 0) {
       sendEvent('error', {
         message:
-          'No live GitHub or F-Droid apps matched all active filters. Try raising the minimum Android version, switching Material Design type to Any Material, or broadening the category.',
+          'No live apps from Google Search, GitHub, or F-Droid matched all active filters. Try raising the minimum Android version, switching Material Design type to Any Material, or broadening the category.',
       });
       res.end();
       return;
@@ -1598,9 +1807,11 @@ app.post('/api/research', async (req, res) => {
       topPickName: topPick.name,
       topPickRationale: buildTopPickRationale(topPick, category, mustHaveFeatures),
       apps,
-      excludedNotes: Array.from(new Set(excludedNotes)).slice(0, 6),
+      excludedNotes: Array.from(
+        new Set([...excludedNotes, ...(googleRes.note ? [googleRes.note] : [])])
+      ).slice(0, 8),
       searchQueriesUsed: queriesUsed,
-      sources: Array.from(sourcesMap.values()).slice(0, 16),
+      sources: Array.from(sourcesMap.values()).slice(0, 24),
     };
 
     setCached(searchCache, cacheKey, resultPayload, SEARCH_CACHE_TTL_MS);

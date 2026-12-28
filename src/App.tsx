@@ -443,7 +443,7 @@ export default function App() {
     setPhase('searching');
     setLiveQueries([]);
     setStatusMessage(
-      `Scanning GitHub, F-Droid, IzzyOnDroid, and Google Play for ${activeQuery.category.trim()}…`
+      `Searching Google Search, GitHub, F-Droid, IzzyOnDroid, and Google Play for ${activeQuery.category.trim()}…`
     );
 
     try {
@@ -686,7 +686,7 @@ export default function App() {
                       Discover feature-rich Material 3 Expressive Android apps
                     </h1>
                     <p className="mt-3 text-sm sm:text-base text-[var(--on-surface-variant)] leading-relaxed">
-                      Set your license, Android compatibility, and feature rules. We search GitHub, F-Droid, IzzyOnDroid, and Google Play to surface verified apps with real Jetpack Compose polish and direct APK links.
+                      Pick a category, tune your filters, and add extra features. We combine Google Search, GitHub, F-Droid, IzzyOnDroid, and Google Play to surface verified apps with screenshots and direct download links.
                     </p>
                   </div>
                   {result && (

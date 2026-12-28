@@ -43,9 +43,6 @@ export function SavedView({ entries, isSynced = false, onRemove, onStartSearch }
         if (next.length < 2) setShowComparison(false);
         return next;
       }
-      if (prev.length >= 4) {
-        return [...prev.slice(1), key];
-      }
       return [...prev, key];
     });
   };

@@ -60,7 +60,7 @@ function loadComparerState(): ComparerState {
     if (!raw) return { links: ['', ''], apps: [] };
     const parsed = JSON.parse(raw) as Partial<ComparerState>;
     const links = Array.isArray(parsed.links) && parsed.links.length >= 2
-      ? parsed.links.slice(0, 4).map((l) => (typeof l === 'string' ? l : ''))
+      ? parsed.links.map((l) => (typeof l === 'string' ? l : ''))
       : ['', ''];
     const apps = Array.isArray(parsed.apps) ? parsed.apps : [];
     return { links, apps };
@@ -149,25 +149,29 @@ export function ComparerView({
     const nextErrors: Record<number, string> = {};
     const resolved: AppRecommendation[] = [];
 
-    const settled = await Promise.allSettled(
-      entries.map((entry) => fetchAppFromLink(entry.url, DEFAULT_COMPARE_QUERY, []))
-    );
-
-    settled.forEach((outcome, i) => {
-      const slotIdx = entries[i].idx;
-      if (outcome.status === 'fulfilled') {
-        resolved.push({
-          ...outcome.value.evaluatedApp,
-          rank: resolved.length + 1,
-        });
-      } else {
-        const msg =
-          outcome.reason instanceof Error
-            ? outcome.reason.message
-            : 'Could not inspect this link.';
-        nextErrors[slotIdx] = msg;
-      }
-    });
+    // Process in polite batches of 4 concurrent requests so comparing many apps stays reliable
+    const BATCH_SIZE = 4;
+    for (let start = 0; start < entries.length; start += BATCH_SIZE) {
+      const batch = entries.slice(start, start + BATCH_SIZE);
+      const settled = await Promise.allSettled(
+        batch.map((entry) => fetchAppFromLink(entry.url, DEFAULT_COMPARE_QUERY, []))
+      );
+      settled.forEach((outcome, i) => {
+        const slotIdx = batch[i].idx;
+        if (outcome.status === 'fulfilled') {
+          resolved.push({
+            ...outcome.value.evaluatedApp,
+            rank: resolved.length + 1,
+          });
+        } else {
+          const msg =
+            outcome.reason instanceof Error
+              ? outcome.reason.message
+              : 'Could not inspect this link.';
+          nextErrors[slotIdx] = msg;
+        }
+      });
+    }
 
     setSlotErrors(nextErrors);
     setIsComparing(false);
@@ -190,10 +194,9 @@ export function ComparerView({
 
   useEffect(() => {
     if (initialLinks && initialLinks.length >= 2) {
-      const padded = initialLinks.slice(0, 4);
-      setLinks(padded);
+      setLinks(initialLinks);
       onConsumedInitialLinks?.();
-      void runComparison(padded);
+      void runComparison(initialLinks);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialLinks]);
@@ -212,7 +215,7 @@ export function ComparerView({
     };
     if (currentResult) addList(currentResult.apps);
     addList(savedApps.map((e) => e.app));
-    return out.slice(0, 8);
+    return out;
   }, [currentResult, savedApps]);
 
   const fillQuickPick = (link: string) => {
@@ -222,9 +225,7 @@ export function ComparerView({
       setLinks((prev) => prev.map((val, i) => (i === emptyIdx ? link : val)));
       return;
     }
-    if (links.length < 4) {
-      setLinks((prev) => [...prev, link]);
-    }
+    setLinks((prev) => [...prev, link]);
   };
 
   const highlights = useMemo(() => {
@@ -277,7 +278,7 @@ export function ComparerView({
           Compare apps side by side
         </h1>
         <p className="mt-1.5 text-xs sm:text-sm text-[var(--on-surface-variant)] leading-relaxed">
-          Paste 2–4 links from GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play Store to compare licenses, Android compatibility, Material 3 styling, features, and screenshots.
+          Paste 2 or more links (no cap) from GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play Store to compare licenses, Android compatibility, Material 3 styling, features, and screenshots.
         </p>
       </div>
 
@@ -352,17 +353,15 @@ export function ComparerView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {links.length < 4 && (
-            <button
-              type="button"
-              disabled={isComparing}
-              onClick={() => setLinks((prev) => [...prev, ''])}
-              className="min-h-[40px] px-4 rounded-full bg-[var(--surface-container-high)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Add another app</span>
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={isComparing}
+            onClick={() => setLinks((prev) => [...prev, ''])}
+            className="min-h-[40px] px-4 rounded-full bg-[var(--surface-container-high)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span>Add another app</span>
+          </button>
 
           <button
             type="button"

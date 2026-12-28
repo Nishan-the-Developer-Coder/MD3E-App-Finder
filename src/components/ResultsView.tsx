@@ -79,9 +79,6 @@ export function ResultsView({
         if (next.length < 2) setShowComparison(false);
         return next;
       }
-      if (prev.length >= 4) {
-        return [...prev.slice(1), key];
-      }
       return [...prev, key];
     });
   };
@@ -352,7 +349,7 @@ export function ResultsView({
               Quick summary list
             </h2>
             <p className="text-xs text-[var(--on-surface-variant)] mt-0.5">
-              Tap an app to jump to details, or select 2–4 apps to compare.
+              Tap an app to jump to details, or select 2 or more apps to compare.
             </p>
           </div>
           {selectedApps.length > 0 && (
