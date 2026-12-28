@@ -15,6 +15,7 @@ interface FilterFormProps {
   onSubmit: () => void;
   isLoading: boolean;
   compact?: boolean;
+  personalizationNote?: string;
 }
 
 type FormStep = 1 | 2 | 3;
@@ -57,6 +58,7 @@ export function FilterForm({
   onSubmit,
   isLoading,
   compact = false,
+  personalizationNote,
 }: FilterFormProps) {
   const [step, setStep] = useState<FormStep>(1);
 
@@ -113,6 +115,11 @@ export function FilterForm({
         compact ? 'p-4 sm:p-6' : 'p-4 sm:p-8'
       }`}
     >
+      {personalizationNote && (
+        <p className="mb-4 text-xs text-[var(--on-secondary-container)] bg-[var(--secondary-container)]/55 rounded-2xl px-3.5 py-2 leading-snug">
+          <span className="font-semibold">Personalized for you:</span> {personalizationNote}
+        </p>
+      )}
       {/* 3-Step Guided Stepper: Category → Filters → Extra features */}
       <nav aria-label="Search steps" className="mb-6">
         <ol className="grid grid-cols-3 gap-2">

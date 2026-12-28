@@ -36,6 +36,17 @@ import {
   type ResearchResult,
   type SavedAppEntry,
 } from './types.ts';
+import {
+  emptyPersonalizationProfile,
+  hasActivePersonalization,
+  loadPersonalization,
+  recordReorderFeedback,
+  savePersonalization,
+  summarizePersonalization,
+  syncLearnedSignalsToMatcherPrefs,
+  toPersonalizationPayload,
+  type PersonalizationProfile,
+} from './utils/personalization.ts';
 import { isGitHubPagesHost, runStaticLiveSearch } from './utils/staticLiveSearch.ts';
 
 const SAVED_STORAGE_KEY = 'md3e-saved-apps-v1';
@@ -102,6 +113,13 @@ export default function App() {
   const [matcherPrefs, setMatcherPrefs] = useState<MatcherPreferences>(() =>
     loadJsonStorage<MatcherPreferences>(MATCHER_STORAGE_KEY, DEFAULT_MATCHER_PREFS)
   );
+  const [personalization, setPersonalization] = useState<PersonalizationProfile>(() =>
+    loadPersonalization()
+  );
+
+  useEffect(() => {
+    savePersonalization(personalization);
+  }, [personalization]);
 
   const abortRef = useRef<AbortController | null>(null);
   const prefsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -452,7 +470,7 @@ export default function App() {
         setStatusMessage(
           `Running direct GitHub search for ${activeQuery.category.trim()} (static hosting mode)…`
         );
-        const staticResult = await runStaticLiveSearch(activeQuery);
+        const staticResult = await runStaticLiveSearch(activeQuery, personalization);
         if (!controller.signal.aborted) {
           setResult(staticResult);
           setHistory((prev) => {
@@ -470,10 +488,13 @@ export default function App() {
         return;
       }
 
+      const persPayload = toPersonalizationPayload(personalization);
       const response = await fetch('/api/research', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(activeQuery),
+        body: JSON.stringify(
+          persPayload ? { ...activeQuery, personalization: persPayload } : activeQuery
+        ),
         signal: controller.signal,
       });
 
@@ -487,7 +508,7 @@ export default function App() {
         setStatusMessage(
           `Running direct GitHub search for ${activeQuery.category.trim()} (static hosting mode)…`
         );
-        const staticResult = await runStaticLiveSearch(activeQuery);
+        const staticResult = await runStaticLiveSearch(activeQuery, personalization);
         if (!controller.signal.aborted) {
           setResult(staticResult);
           setHistory((prev) => {
@@ -604,7 +625,7 @@ export default function App() {
       }
       if (err instanceof TypeError) {
         try {
-          const staticResult = await runStaticLiveSearch(activeQuery);
+          const staticResult = await runStaticLiveSearch(activeQuery, personalization);
           if (!controller.signal.aborted) {
             setResult(staticResult);
             setHistory((prev) => {
@@ -715,6 +736,11 @@ export default function App() {
                   onChange={setQuery}
                   onSubmit={() => runResearch()}
                   isLoading={isLoading}
+                  personalizationNote={
+                    hasActivePersonalization(personalization)
+                      ? summarizePersonalization(personalization)
+                      : undefined
+                  }
                 />
 
                 {history.length > 0 && !result && (
@@ -824,6 +850,15 @@ export default function App() {
                 }}
                 isBookmarked={isBookmarked}
                 onToggleBookmark={toggleBookmark}
+                personalization={personalization}
+                onRecordReorderFeedback={(input) => {
+                  const nextProfile = recordReorderFeedback(personalization, input);
+                  setPersonalization(nextProfile);
+                  setMatcherPrefs((prev) => syncLearnedSignalsToMatcherPrefs(nextProfile, prev));
+                }}
+                onResetPersonalization={() => {
+                  setPersonalization(emptyPersonalizationProfile());
+                }}
               />
             )}
           </div>

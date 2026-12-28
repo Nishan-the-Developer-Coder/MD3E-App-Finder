@@ -6,6 +6,10 @@ import type {
   ResearchQuery,
   ResearchResult,
 } from '../types.ts';
+import {
+  applyPersonalizationToApps,
+  type PersonalizationProfile,
+} from './personalization.ts';
 
 const API_TO_ANDROID: Record<number, string> = {
   19: 'Android 4.4+',
@@ -318,7 +322,10 @@ export function parseAppSourceInput(
  * Direct client-side fallback used when the app is deployed as a static site
  * (e.g. GitHub Pages) without the Express /api server.
  */
-export async function runStaticLiveSearch(query: ResearchQuery): Promise<ResearchResult> {
+export async function runStaticLiveSearch(
+  query: ResearchQuery,
+  personalization?: PersonalizationProfile
+): Promise<ResearchResult> {
   const matPhrase =
     query.materialType === 'material-3-expressive'
       ? '("material 3 expressive" OR md3e OR compose)'
@@ -454,7 +461,11 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
     };
   });
 
-  const sources: GroundedSource[] = apps
+  const rankedApps = personalization
+    ? applyPersonalizationToApps(apps, personalization)
+    : apps;
+
+  const sources: GroundedSource[] = rankedApps
     .map((a) => ({
       title: `GitHub: ${a.name}`,
       url: a.repoUrl || '',
@@ -465,9 +476,9 @@ export async function runStaticLiveSearch(query: ResearchQuery): Promise<Researc
     id: safeRandomId(),
     timestamp: new Date().toISOString(),
     query,
-    topPickName: apps[0].name,
-    topPickRationale: `${apps[0].name} leads your ${query.category} search via live GitHub metadata with ${apps[0].licenseType} (${apps[0].licenseName}) licensing.`,
-    apps,
+    topPickName: rankedApps[0].name,
+    topPickRationale: `${rankedApps[0].name} leads your ${query.category} search via live GitHub metadata with ${rankedApps[0].licenseType} (${rankedApps[0].licenseName}) licensing.`,
+    apps: rankedApps,
     excludedNotes: excludedNotes.slice(0, 6),
     searchQueriesUsed: [`GitHub (browser): ${ghQuery}`],
     sources,

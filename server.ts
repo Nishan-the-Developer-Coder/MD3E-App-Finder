@@ -1422,6 +1422,110 @@ async function searchAppsWithGoogleGrounding(params: {
   }
 }
 
+interface ServerPersonalization {
+  signalWeights: Record<string, number>;
+  preferredTerms: string[];
+  avoidTerms: string[];
+  appAdjustments: Record<string, number>;
+}
+
+const ALLOWED_PERS_SIGNALS = new Set([
+  'md3e',
+  'dynamic-color',
+  'compose',
+  'older-android',
+  'features',
+  'foss',
+  'direct-apk',
+  'active',
+  'widgets',
+  'offline-light',
+  'privacy',
+]);
+
+function parsePersonalization(raw: unknown): ServerPersonalization | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const signalWeights: Record<string, number> = {};
+  if (obj.signalWeights && typeof obj.signalWeights === 'object') {
+    for (const [k, v] of Object.entries(obj.signalWeights as Record<string, unknown>)) {
+      if (ALLOWED_PERS_SIGNALS.has(k) && typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+        signalWeights[k] = Math.max(-24, Math.min(24, Math.round(v)));
+      }
+    }
+  }
+  const cleanTerms = (arr: unknown): string[] =>
+    Array.isArray(arr)
+      ? arr
+          .filter((x): x is string => typeof x === 'string')
+          .map((s) => s.trim().toLowerCase().slice(0, 32))
+          .filter((s) => s.length >= 2)
+          .slice(0, 16)
+      : [];
+  const preferredTerms = cleanTerms(obj.preferredTerms);
+  const avoidTerms = cleanTerms(obj.avoidTerms);
+  const appAdjustments: Record<string, number> = {};
+  if (obj.appAdjustments && typeof obj.appAdjustments === 'object') {
+    const entries = Object.entries(obj.appAdjustments as Record<string, unknown>).slice(0, 40);
+    for (const [k, v] of entries) {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+        appAdjustments[k.toLowerCase().slice(0, 120)] = Math.max(-25, Math.min(25, Math.round(v)));
+      }
+    }
+  }
+  const hasAny =
+    Object.keys(signalWeights).length > 0 ||
+    preferredTerms.length > 0 ||
+    avoidTerms.length > 0 ||
+    Object.keys(appAdjustments).length > 0;
+  return hasAny ? { signalWeights, preferredTerms, avoidTerms, appAdjustments } : null;
+}
+
+function computePersonalizationBonus(
+  candidate: LiveCandidate,
+  md3: ReturnType<typeof detectMd3eSignals>,
+  features: string[],
+  pers: ServerPersonalization | null
+): number {
+  if (!pers) return 0;
+  let bonus = 0;
+  const blob = `${candidate.displayName} ${candidate.description} ${candidate.readmeText} ${md3.elements.join(' ')} ${features.join(' ')}`.toLowerCase();
+  const yearMatch = (candidate.lastUpdated || '').match(/(20\d{2})/);
+  const year = yearMatch ? Number(yearMatch[1]) : 0;
+  const currentYear = new Date().getFullYear();
+
+  const sig: Record<string, boolean> = {
+    md3e: md3.elements.includes('Material 3 Expressive'),
+    'dynamic-color': md3.elements.includes('Dynamic Color (Monet)'),
+    compose: md3.usesJetpackCompose,
+    'older-android': typeof candidate.minSdk === 'number' && candidate.minSdk > 0 && candidate.minSdk <= 30,
+    features: features.length >= 5,
+    foss: candidate.isOpenSource,
+    'direct-apk': Boolean(candidate.apkUrl || candidate.fdroidUrl),
+    active: year >= currentYear - 1,
+    widgets: /\bwidget|glance\b/.test(blob),
+    'offline-light': /offline|lightweight|minimal|fast|local[\s-]*first/.test(blob),
+    privacy: candidate.isOpenSource || /no ads|zero ads|ad[- ]free|no tracker|privacy/.test(blob),
+  };
+
+  for (const [k, w] of Object.entries(pers.signalWeights)) {
+    if (sig[k]) bonus += w;
+  }
+
+  const key = (candidate.packageName || candidate.displayName).toLowerCase().trim();
+  if (pers.appAdjustments[key]) bonus += pers.appAdjustments[key];
+  const nameKey = candidate.displayName.toLowerCase().trim();
+  if (nameKey !== key && pers.appAdjustments[nameKey]) bonus += pers.appAdjustments[nameKey];
+
+  for (const term of pers.preferredTerms) {
+    if (blob.includes(term)) bonus += 6;
+  }
+  for (const term of pers.avoidTerms) {
+    if (blob.includes(term)) bonus -= 6;
+  }
+  return bonus;
+}
+
 app.post('/api/research', async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const category = typeof body.category === 'string' ? body.category.trim().slice(0, 120) : '';
@@ -1431,6 +1535,7 @@ app.post('/api/research', async (req, res) => {
   const minAndroidSdk = parseMinAndroidSdk(body);
   const mustHaveFeatures: string =
     typeof body.mustHaveFeatures === 'string' ? body.mustHaveFeatures.trim().slice(0, 260) : '';
+  const personalization = parsePersonalization(body.personalization);
 
   if (!category) {
     res.status(400).json({ error: 'Please enter an Android app category or field to research.' });
@@ -1456,7 +1561,8 @@ app.post('/api/research', async (req, res) => {
   };
 
   try {
-    const cacheKey = `${category.toLowerCase()}|${licenseMode}|${materialType}|${minAndroidSdk}|${mustHaveFeatures.toLowerCase()}`;
+    const persSig = personalization ? JSON.stringify(personalization) : '';
+    const cacheKey = `${category.toLowerCase()}|${licenseMode}|${materialType}|${minAndroidSdk}|${mustHaveFeatures.toLowerCase()}|${persSig}`;
     const cachedResult = getCached(searchCache, cacheKey);
     if (cachedResult) {
       sendEvent('status', {
@@ -1754,16 +1860,17 @@ app.post('/api/research', async (req, res) => {
         }
       }
       const features = extractReadmeFeatures(c.readmeText, c.description);
-      const score = scoreCandidate(
-        c,
-        md3,
-        features,
-        mustHaveFeatures,
-        licenseMode,
-        minAndroidSdk,
-        materialType,
-        category
-      );
+      const score =
+        scoreCandidate(
+          c,
+          md3,
+          features,
+          mustHaveFeatures,
+          licenseMode,
+          minAndroidSdk,
+          materialType,
+          category
+        ) + computePersonalizationBonus(c, md3, features, personalization);
       scoredPassing.push({ candidate: c, score });
     }
 

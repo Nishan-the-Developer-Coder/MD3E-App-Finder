@@ -4,13 +4,19 @@ import {
   Bookmark,
   BookmarkCheck,
   Check,
+  ChevronDown,
+  ChevronUp,
   Columns2,
   Copy,
   Download,
   ExternalLink,
   GitBranch,
+  GripVertical,
+  RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Target,
+  Undo2,
 } from 'lucide-react';
 import {
   formatMaterialTypeLabel,
@@ -26,6 +32,13 @@ import {
 import { AddRepoCard } from './AddRepoCard.tsx';
 import { ComparisonPanel } from './ComparisonPanel.tsx';
 import { ScreenshotsSection } from './ScreenshotsSection.tsx';
+import {
+  DOWN_REASON_OPTIONS,
+  UP_REASON_OPTIONS,
+  hasActivePersonalization,
+  summarizePersonalization,
+  type PersonalizationProfile,
+} from '../utils/personalization.ts';
 
 interface ResultsViewProps {
   result: ResearchResult;
@@ -35,6 +48,27 @@ interface ResultsViewProps {
   onOpenPriorityMatcher: () => void;
   isBookmarked: (app: AppRecommendation) => boolean;
   onToggleBookmark: (app: AppRecommendation, category: string) => void;
+  personalization: PersonalizationProfile;
+  onRecordReorderFeedback: (input: {
+    movedApp: AppRecommendation;
+    bypassedApps: AppRecommendation[];
+    fromRank: number;
+    toRank: number;
+    reasonIds: string[];
+    note: string;
+  }) => void;
+  onResetPersonalization: () => void;
+}
+
+interface PendingReorderFeedback {
+  movedApp: AppRecommendation;
+  bypassedApps: AppRecommendation[];
+  fromRank: number;
+  toRank: number;
+  previousApps: AppRecommendation[];
+  previousTopPickName: string;
+  reasonIds: string[];
+  note: string;
 }
 
 function appKey(app: AppRecommendation): string {
@@ -58,12 +92,104 @@ export function ResultsView({
   onOpenPriorityMatcher,
   isBookmarked,
   onToggleBookmark,
+  personalization,
+  onRecordReorderFeedback,
+  onResetPersonalization,
 }: ResultsViewProps) {
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [showComparison, setShowComparison] = useState(false);
   const [showAddRepo, setShowAddRepo] = useState(false);
   const [recentlyAdded, setRecentlyAdded] = useState<AppRecommendation | null>(null);
   const [copied, setCopied] = useState(false);
+  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [pendingFeedback, setPendingFeedback] = useState<PendingReorderFeedback | null>(null);
+  const [savedFeedbackMsg, setSavedFeedbackMsg] = useState<string | null>(null);
+
+  const performReorder = (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= result.apps.length ||
+      toIdx >= result.apps.length
+    ) {
+      return;
+    }
+    const previousApps = result.apps;
+    const previousTopPickName = result.topPickName;
+    const reordered = [...result.apps];
+    const [movedItem] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, movedItem);
+
+    const bypassedApps =
+      toIdx < fromIdx
+        ? result.apps.slice(toIdx, fromIdx)
+        : result.apps.slice(fromIdx + 1, toIdx + 1);
+
+    const numbered = reordered.map((a, i) => ({ ...a, rank: i + 1 }));
+    const updatedMoved = numbered[toIdx];
+
+    onUpdateResult({
+      ...result,
+      topPickName: numbered[0]?.name || result.topPickName,
+      apps: numbered,
+    });
+
+    setSavedFeedbackMsg(null);
+    setPendingFeedback({
+      movedApp: updatedMoved,
+      bypassedApps,
+      fromRank: fromIdx + 1,
+      toRank: toIdx + 1,
+      previousApps,
+      previousTopPickName,
+      reasonIds: [],
+      note: '',
+    });
+  };
+
+  const handleToggleReason = (id: string) => {
+    setPendingFeedback((prev) => {
+      if (!prev) return prev;
+      const exists = prev.reasonIds.includes(id);
+      return {
+        ...prev,
+        reasonIds: exists
+          ? prev.reasonIds.filter((r) => r !== id)
+          : [...prev.reasonIds, id],
+      };
+    });
+  };
+
+  const handleSaveFeedback = () => {
+    if (!pendingFeedback) return;
+    onRecordReorderFeedback({
+      movedApp: pendingFeedback.movedApp,
+      bypassedApps: pendingFeedback.bypassedApps,
+      fromRank: pendingFeedback.fromRank,
+      toRank: pendingFeedback.toRank,
+      reasonIds: pendingFeedback.reasonIds,
+      note: pendingFeedback.note,
+    });
+    setSavedFeedbackMsg(
+      `Got it — future finds will adapt to your preference for ${pendingFeedback.movedApp.name}.`
+    );
+    setPendingFeedback(null);
+  };
+
+  const handleUndoReorder = () => {
+    if (!pendingFeedback) return;
+    onUpdateResult({
+      ...result,
+      topPickName: pendingFeedback.previousTopPickName,
+      apps: pendingFeedback.previousApps,
+    });
+    setPendingFeedback(null);
+  };
+
+  const isPersonalized = hasActivePersonalization(personalization);
+  const persSummary = summarizePersonalization(personalization);
 
   const topPick =
     result.apps.find((a) => a.name.toLowerCase() === result.topPickName.toLowerCase()) ??
@@ -341,15 +467,15 @@ export function ResultsView({
         </section>
       )}
 
-      {/* 2. Quick Summary List (Ranked 1–5) */}
+      {/* 2. Quick Summary List (Reorderable via drag or arrows) */}
       <section aria-label="Quick summary list">
-        <div className="flex items-end justify-between gap-4 mb-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-3">
           <div>
             <h2 className="text-lg sm:text-xl font-bold text-[var(--on-surface)] tracking-tight">
               Quick summary list
             </h2>
             <p className="text-xs text-[var(--on-surface-variant)] mt-0.5">
-              Tap an app to jump to details, or select 2 or more apps to compare.
+              Drag or use ↑↓ to reorder ranks — we&apos;ll ask why and personalize upcoming finds.
             </p>
           </div>
           {selectedApps.length > 0 && (
@@ -359,22 +485,88 @@ export function ResultsView({
                 setSelectedKeys([]);
                 setShowComparison(false);
               }}
-              className="text-xs font-medium text-[var(--primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer min-h-[36px] px-2"
+              className="text-xs font-medium text-[var(--primary)] hover:underline whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer min-h-[36px] px-2"
             >
               Clear selection ({selectedApps.length})
             </button>
           )}
         </div>
 
+        {/* Active personalization indicator */}
+        {isPersonalized && !pendingFeedback && (
+          <div className="mb-3 rounded-2xl bg-[var(--secondary-container)]/55 border border-[var(--outline-variant)]/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <p className="text-[var(--on-secondary-container)] flex items-center gap-1.5 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--primary)]" aria-hidden="true" />
+              <span className="font-semibold">Personalized:</span>
+              <span className="truncate">{persSummary}</span>
+            </p>
+            <button
+              type="button"
+              onClick={onResetPersonalization}
+              className="min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold text-[var(--primary)] hover:bg-[var(--surface-container-lowest)]/70 inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <span>Reset</span>
+            </button>
+          </div>
+        )}
+
         <ol className="rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 divide-y divide-[var(--outline-variant)]/40 overflow-hidden">
-          {result.apps.map((app) => {
+          {result.apps.map((app, idx) => {
             const selected = selectedKeys.includes(appKey(app));
             const saved = isBookmarked(app);
+            const isDragging = draggedIdx === idx;
+            const isDragOver = dragOverIdx === idx && draggedIdx !== idx;
             return (
               <li
                 key={appKey(app)}
-                className="flex items-center gap-3 px-4 sm:px-5 py-3.5 hover:bg-[var(--surface-container)] transition-colors m3-ease"
+                draggable={result.apps.length > 1}
+                onDragStart={(e) => {
+                  setDraggedIdx(idx);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(idx));
+                }}
+                onDragOver={(e) => {
+                  if (draggedIdx === null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverIdx !== idx) setDragOverIdx(idx);
+                }}
+                onDragLeave={() => {
+                  if (dragOverIdx === idx) setDragOverIdx(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const from = draggedIdx ?? Number(e.dataTransfer.getData('text/plain'));
+                  setDraggedIdx(null);
+                  setDragOverIdx(null);
+                  if (Number.isInteger(from)) {
+                    performReorder(from, idx);
+                  }
+                }}
+                onDragEnd={() => {
+                  setDraggedIdx(null);
+                  setDragOverIdx(null);
+                }}
+                className={`flex items-center gap-1.5 sm:gap-2.5 px-3 sm:px-4 py-3 transition-colors m3-ease ${
+                  isDragging
+                    ? 'opacity-50 bg-[var(--surface-container)]'
+                    : isDragOver
+                    ? 'bg-[var(--primary-container)]/35 ring-2 ring-inset ring-[var(--primary)]/50'
+                    : 'hover:bg-[var(--surface-container)]'
+                }`}
               >
+                {/* Drag handle (desktop/pointer) */}
+                {result.apps.length > 1 && (
+                  <span
+                    aria-hidden="true"
+                    title="Drag to reorder"
+                    className="hidden sm:flex items-center justify-center w-6 h-10 text-[var(--outline)] hover:text-[var(--on-surface-variant)] cursor-grab active:cursor-grabbing shrink-0"
+                  >
+                    <GripVertical className="w-4 h-4" />
+                  </span>
+                )}
+
                 {/* Compare Select Checkbox */}
                 <button
                   type="button"
@@ -382,7 +574,7 @@ export function ResultsView({
                   aria-checked={selected}
                   aria-label={`Select ${app.name} to compare`}
                   onClick={() => toggleSelect(app)}
-                  className={`min-h-[44px] min-w-[44px] -ml-2 rounded-full flex items-center justify-center shrink-0 transition-colors m3-ease cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--primary)]`}
+                  className="min-h-[44px] min-w-[38px] sm:min-w-[40px] rounded-full flex items-center justify-center shrink-0 transition-colors m3-ease cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--primary)]"
                 >
                   <span
                     className={`w-5 h-5 rounded-md flex items-center justify-center border transition-colors ${
@@ -429,12 +621,38 @@ export function ResultsView({
                   )}
                 </button>
 
+                {/* Move Up / Down Reorder Buttons (mobile & keyboard friendly) */}
+                {result.apps.length > 1 && (
+                  <div className="flex flex-col shrink-0">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => performReorder(idx, idx - 1)}
+                      aria-label={`Move ${app.name} up`}
+                      title="Move up"
+                      className="min-h-[30px] min-w-[34px] rounded-lg flex items-center justify-center text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] hover:text-[var(--on-surface)] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                    >
+                      <ChevronUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === result.apps.length - 1}
+                      onClick={() => performReorder(idx, idx + 1)}
+                      aria-label={`Move ${app.name} down`}
+                      title="Move down"
+                      className="min-h-[30px] min-w-[34px] rounded-lg flex items-center justify-center text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] hover:text-[var(--on-surface)] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                    >
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Bookmark Toggle */}
                 <button
                   type="button"
                   onClick={() => onToggleBookmark(app, result.query.category)}
                   aria-label={saved ? `Remove ${app.name} from favorites` : `Save ${app.name} to favorites`}
-                  className="min-h-[44px] min-w-[44px] -mr-2 rounded-full flex items-center justify-center shrink-0 text-[var(--on-surface-variant)] hover:text-[var(--primary)] hover:bg-[var(--surface-container-high)] transition-colors m3-ease cursor-pointer"
+                  className="min-h-[44px] min-w-[40px] -mr-1 rounded-full flex items-center justify-center shrink-0 text-[var(--on-surface-variant)] hover:text-[var(--primary)] hover:bg-[var(--surface-container-high)] transition-colors m3-ease cursor-pointer"
                 >
                   {saved ? (
                     <BookmarkCheck className="w-5 h-5 text-[var(--primary)]" />
@@ -446,6 +664,115 @@ export function ResultsView({
             );
           })}
         </ol>
+
+        {/* Inline "Why did you reorder?" feedback prompt */}
+        {pendingFeedback && (() => {
+          const movedUp = pendingFeedback.toRank < pendingFeedback.fromRank;
+          const options = movedUp ? UP_REASON_OPTIONS : DOWN_REASON_OPTIONS;
+          return (
+            <div
+              role="region"
+              aria-live="polite"
+              aria-label="Explain why you reordered this app"
+              className="mt-3 rounded-[24px] bg-[var(--primary-container)]/45 dark:bg-[var(--primary-container)]/35 border border-[var(--primary)]/25 p-4 sm:p-5 space-y-3.5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--primary)]">
+                    Moved #{pendingFeedback.fromRank} → #{pendingFeedback.toRank}
+                  </p>
+                  <h3 className="text-sm sm:text-base font-bold text-[var(--on-surface)] mt-0.5">
+                    Why did you move {pendingFeedback.movedApp.name} {movedUp ? 'higher' : 'lower'}?
+                  </h3>
+                  <p className="text-xs text-[var(--on-surface-variant)] mt-0.5">
+                    We&apos;ll use your answer to automatically personalize upcoming searches.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleUndoReorder}
+                  className="min-h-[36px] px-3 rounded-full bg-[var(--surface-container-lowest)] text-[var(--on-surface)] hover:bg-[var(--surface-container-high)] text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                >
+                  <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Undo</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Reasons">
+                {options.map((opt) => {
+                  const active = pendingFeedback.reasonIds.includes(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleToggleReason(opt.id)}
+                      className={`min-h-[38px] px-3.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--primary)] text-[var(--on-primary)] font-semibold'
+                          : 'bg-[var(--surface-container-lowest)] text-[var(--on-surface)] hover:bg-[var(--surface-container-high)]'
+                      }`}
+                    >
+                      {active ? `✓ ${opt.label}` : opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div>
+                <label htmlFor="reorder-why-note" className="sr-only">
+                  Optional note about why you reordered this app
+                </label>
+                <input
+                  id="reorder-why-note"
+                  type="text"
+                  value={pendingFeedback.note}
+                  onChange={(e) =>
+                    setPendingFeedback((prev) =>
+                      prev ? { ...prev, note: e.target.value.slice(0, 180) } : prev
+                    )
+                  }
+                  placeholder="Optional note (e.g., cleaner widget, prefer radar, avoid clutter)"
+                  className="w-full min-h-[44px] px-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-base"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveFeedback}
+                  className="min-h-[42px] px-5 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Save &amp; personalize</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingFeedback(null)}
+                  className="min-h-[42px] px-4 rounded-full bg-[var(--surface-container-lowest)] text-[var(--on-surface-variant)] hover:text-[var(--on-surface)] text-xs sm:text-sm font-medium cursor-pointer transition-colors"
+                >
+                  Keep order only
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {savedFeedbackMsg && !pendingFeedback && (
+          <div
+            role="status"
+            className="mt-3 rounded-2xl bg-[var(--positive-surface)] border border-[var(--positive-ink)]/15 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-[var(--positive-ink)]"
+          >
+            <span className="font-medium">{savedFeedbackMsg}</span>
+            <button
+              type="button"
+              onClick={() => setSavedFeedbackMsg(null)}
+              className="text-xs font-semibold hover:underline shrink-0 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Inline Comparison Panel (when active) */}
