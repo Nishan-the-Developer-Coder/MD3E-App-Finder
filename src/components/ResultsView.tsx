@@ -22,7 +22,9 @@ import {
   formatMaterialTypeLabel,
   formatMinAndroidLabel,
   type AppRecommendation,
+  type MatcherPreferences,
   type ResearchResult,
+  type SavedAppEntry,
 } from '../types.ts';
 import {
   generateResearchMarkdown,
@@ -31,6 +33,7 @@ import {
 } from '../utils/exportMarkdown.ts';
 import { AddRepoCard } from './AddRepoCard.tsx';
 import { ComparisonPanel } from './ComparisonPanel.tsx';
+import { PriorityMatcherSection } from './PriorityMatcherSection.tsx';
 import { ScreenshotsSection } from './ScreenshotsSection.tsx';
 import {
   DOWN_REASON_OPTIONS,
@@ -45,7 +48,9 @@ interface ResultsViewProps {
   onEditFilters: () => void;
   onUpdateResult: (updated: ResearchResult) => void;
   onOpenComparer: (prefillLinks?: string[]) => void;
-  onOpenPriorityMatcher: () => void;
+  savedApps: SavedAppEntry[];
+  matcherPrefs: MatcherPreferences;
+  onMatcherPrefsChange: (next: MatcherPreferences) => void;
   isBookmarked: (app: AppRecommendation) => boolean;
   onToggleBookmark: (app: AppRecommendation, category: string) => void;
   personalization: PersonalizationProfile;
@@ -89,7 +94,9 @@ export function ResultsView({
   onEditFilters,
   onUpdateResult,
   onOpenComparer,
-  onOpenPriorityMatcher,
+  savedApps,
+  matcherPrefs,
+  onMatcherPrefsChange,
   isBookmarked,
   onToggleBookmark,
   personalization,
@@ -99,6 +106,7 @@ export function ResultsView({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [showComparison, setShowComparison] = useState(false);
   const [showAddRepo, setShowAddRepo] = useState(false);
+  const [showPriorityMatcher, setShowPriorityMatcher] = useState(false);
   const [recentlyAdded, setRecentlyAdded] = useState<AppRecommendation | null>(null);
   const [copied, setCopied] = useState(false);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
@@ -334,8 +342,25 @@ export function ResultsView({
 
           <button
             type="button"
-            onClick={onOpenPriorityMatcher}
-            className="col-span-2 sm:col-span-1 min-h-[44px] px-3 sm:px-4 rounded-full bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer"
+            onClick={() => {
+              setShowPriorityMatcher((prev) => {
+                const next = !prev;
+                if (next) {
+                  setTimeout(() => {
+                    document
+                      .getElementById('finder-priority-matcher')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  }, 40);
+                }
+                return next;
+              });
+            }}
+            aria-expanded={showPriorityMatcher}
+            className={`col-span-2 sm:col-span-1 min-h-[44px] px-3 sm:px-4 rounded-full text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors m3-ease cursor-pointer ${
+              showPriorityMatcher
+                ? 'bg-[var(--secondary-container)] text-[var(--on-secondary-container)] font-semibold'
+                : 'bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)]'
+            }`}
           >
             <Target className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Match priority</span>
@@ -364,6 +389,44 @@ export function ResultsView({
             setShowAddRepo(false);
           }}
           onClose={() => setShowAddRepo(false)}
+        />
+      )}
+
+      {/* Inline Match Priority Panel on top of found apps */}
+      {showPriorityMatcher && (
+        <PriorityMatcherSection
+          sectionId="finder-priority-matcher"
+          defaultPool="current"
+          preferences={matcherPrefs}
+          onPreferencesChange={onMatcherPrefsChange}
+          comparedApps={[]}
+          currentResult={result}
+          savedApps={savedApps}
+          jumpButtonLabel="View best match"
+          onJumpToAppInResults={(appName) => {
+            const target = result.apps.find(
+              (a) => a.name.toLowerCase() === appName.trim().toLowerCase()
+            );
+            if (target) scrollToCard(target.rank);
+          }}
+          onApplyOrder={(orderedApps) => {
+            setPendingFeedback(null);
+            onUpdateResult({
+              ...result,
+              topPickName: orderedApps[0]?.name || result.topPickName,
+              apps: orderedApps,
+            });
+            setSavedFeedbackMsg(
+              `Reordered found apps by your match priorities — ${orderedApps[0]?.name || 'top match'} is now #1.`
+            );
+            setShowPriorityMatcher(false);
+            setTimeout(() => {
+              document
+                .querySelector('[aria-label="Quick summary list"]')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 40);
+          }}
+          onClose={() => setShowPriorityMatcher(false)}
         />
       )}
 

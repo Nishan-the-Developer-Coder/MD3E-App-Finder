@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, RotateCcw, Target } from 'lucide-react';
+import { ArrowDownWideNarrow, ChevronDown, ChevronUp, RotateCcw, Target, X } from 'lucide-react';
 import type {
   AppRecommendation,
   MatcherPreferences,
@@ -9,6 +9,7 @@ import type {
   ResearchResult,
   SavedAppEntry,
 } from '../types.ts';
+import { getAppSourceIdentity, getAppUniqueKey } from '../utils/appIdentity.ts';
 import {
   PRIORITY_DEFINITIONS,
   PRIORITY_PRESETS,
@@ -23,7 +24,12 @@ interface PriorityMatcherSectionProps {
   currentResult: ResearchResult | null;
   savedApps: SavedAppEntry[];
   onJumpToAppInResults?: (appName: string) => void;
+  jumpButtonLabel?: string;
   defaultOpen?: boolean;
+  defaultPool?: 'compared' | MatcherScope;
+  sectionId?: string;
+  onClose?: () => void;
+  onApplyOrder?: (orderedApps: AppRecommendation[]) => void;
 }
 
 function weightLabel(weight: PriorityWeight | undefined): string {
@@ -45,20 +51,32 @@ export function PriorityMatcherSection({
   currentResult,
   savedApps,
   onJumpToAppInResults,
+  jumpButtonLabel = 'View in Finder results',
   defaultOpen = true,
+  defaultPool,
+  sectionId = 'priority-matcher',
+  onClose,
+  onApplyOrder,
 }: PriorityMatcherSectionProps) {
   const [expanded, setExpanded] = useState(defaultOpen);
-  const [useComparedPool, setUseComparedPool] = useState(true);
+  const [poolOverride, setPoolOverride] = useState<'compared' | MatcherScope | null>(
+    defaultPool ?? null
+  );
 
   const hasCompared = comparedApps.length >= 2;
-  const activeMode: 'compared' | MatcherScope =
-    hasCompared && useComparedPool ? 'compared' : preferences.scope;
+  const activeMode: 'compared' | MatcherScope = poolOverride
+    ? poolOverride === 'compared' && !hasCompared
+      ? 'current'
+      : poolOverride
+    : hasCompared
+    ? 'compared'
+    : preferences.scope;
 
   const pool = useMemo<CandidateWithMeta[]>(() => {
     const seen = new Set<string>();
     const out: CandidateWithMeta[] = [];
     const add = (app: AppRecommendation, category: string | undefined, inCurrentList: boolean) => {
-      const key = (app.packageName || app.name).toLowerCase();
+      const key = getAppUniqueKey(app);
       if (seen.has(key)) return;
       seen.add(key);
       out.push({ app, category, inCurrentList });
@@ -94,6 +112,7 @@ export function PriorityMatcherSection({
   const activeCount = Object.values(preferences.priorities).filter(
     (w) => w === 'prefer' || w === 'must'
   ).length;
+  const hasKeywords = preferences.customKeywords.trim().length > 0;
 
   const handleTogglePriority = (id: PriorityId) => {
     const next = nextWeight(preferences.priorities[id]);
@@ -119,39 +138,41 @@ export function PriorityMatcherSection({
   };
 
   const handleScopeSelect = (scope: 'compared' | MatcherScope) => {
-    if (scope === 'compared') {
-      setUseComparedPool(true);
-      return;
+    setPoolOverride(scope);
+    if (scope !== 'compared') {
+      onPreferencesChange({
+        ...preferences,
+        scope,
+      });
     }
-    setUseComparedPool(false);
-    onPreferencesChange({
-      ...preferences,
-      scope,
-    });
   };
 
-  const scopeOptions: Array<{ id: 'compared' | MatcherScope; label: string; disabled?: boolean }> = [
+  const scopeOptions: Array<{ id: 'compared' | MatcherScope; label: string }> = [
     ...(hasCompared
       ? [{ id: 'compared' as const, label: `Compared (${comparedApps.length})` }]
       : []),
-    { id: 'current', label: `Results (${currentResult?.apps.length ?? 0})` },
+    { id: 'current', label: `Found apps (${currentResult?.apps.length ?? 0})` },
     { id: 'saved', label: `Saved (${savedApps.length})` },
     { id: 'combined', label: 'Combined' },
   ];
 
   return (
     <section
-      id="priority-matcher"
+      id={sectionId}
       aria-label="Match priority ranker"
-      className="scroll-mt-20 rounded-[24px] sm:rounded-[28px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 overflow-hidden"
+      className="scroll-mt-20 rounded-[24px] sm:rounded-[28px] bg-[var(--surface-container-low)] border border-[var(--primary)]/25 overflow-hidden"
     >
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        className="w-full min-h-[56px] px-4 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-container)]/60 transition-colors cursor-pointer"
-      >
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4">
+        <button
+          type="button"
+          onClick={() => {
+            if (!onClose) setExpanded((prev) => !prev);
+          }}
+          aria-expanded={onClose ? true : expanded}
+          className={`flex-1 min-w-0 flex items-center gap-3 text-left ${
+            onClose ? 'cursor-default' : 'cursor-pointer'
+          }`}
+        >
           <span className="w-9 h-9 rounded-full bg-[var(--primary-container)] text-[var(--on-primary-container)] flex items-center justify-center shrink-0">
             <Target className="w-4 h-4" aria-hidden="true" />
           </span>
@@ -160,24 +181,44 @@ export function PriorityMatcherSection({
               Match priority
             </h2>
             <p className="text-xs text-[var(--on-surface-variant)] truncate mt-0.5">
-              {activeCount > 0
-                ? `${activeCount} active ${activeCount === 1 ? 'priority' : 'priorities'}${
+              {activeCount > 0 || hasKeywords
+                ? `${activeCount} ${activeCount === 1 ? 'priority' : 'priorities'}${
+                    hasKeywords ? ' + extra features' : ''
+                  }${
                     matchOutput.bestPick
                       ? ` · Best match: ${matchOutput.bestPick.app.name} (${matchOutput.bestPick.matchPercent}%)`
                       : ''
                   }`
-                : 'Rank compared, searched, or saved apps by your Must / Prefer rules'}
+                : 'Pick your Must / Prefer priorities or type extra features to rank apps'}
             </p>
           </div>
-        </div>
-        {expanded ? (
-          <ChevronUp className="w-5 h-5 text-[var(--on-surface-variant)] shrink-0" aria-hidden="true" />
+        </button>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close match priority"
+            className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] hover:text-[var(--on-surface)] shrink-0 cursor-pointer transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
         ) : (
-          <ChevronDown className="w-5 h-5 text-[var(--on-surface-variant)] shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-label={expanded ? 'Collapse match priority' : 'Expand match priority'}
+            className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] shrink-0 cursor-pointer transition-colors"
+          >
+            {expanded ? (
+              <ChevronUp className="w-5 h-5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-5 h-5" aria-hidden="true" />
+            )}
+          </button>
         )}
-      </button>
+      </div>
 
-      {expanded && (
+      {(onClose || expanded) && (
         <div className="px-4 sm:px-6 pb-5 sm:pb-6 pt-1 space-y-5 border-t border-[var(--outline-variant)]/40">
           {/* Source pool selector */}
           <div className="pt-3 flex flex-wrap items-center justify-between gap-2">
@@ -283,16 +324,16 @@ export function PriorityMatcherSection({
             </div>
           </div>
 
-          {/* Custom keywords */}
+          {/* Extra features / custom keywords */}
           <div>
             <label
-              htmlFor="priority-custom-keywords"
+              htmlFor={`${sectionId}-keywords`}
               className="block text-xs font-medium text-[var(--on-surface-variant)] mb-1.5"
             >
-              Custom keywords (comma-separated, optional)
+              Extra features or keywords (comma-separated, optional)
             </label>
             <input
-              id="priority-custom-keywords"
+              id={`${sectionId}-keywords`}
               type="text"
               value={preferences.customKeywords}
               onChange={(e) =>
@@ -318,6 +359,11 @@ export function PriorityMatcherSection({
                     <h3 className="text-lg font-bold text-[var(--on-surface)] mt-0.5">
                       {matchOutput.bestPick.app.name}
                     </h3>
+                    {getAppSourceIdentity(matchOutput.bestPick.app).displayTag && (
+                      <p className="text-xs font-mono text-[var(--on-surface-variant)] truncate mt-0.5">
+                        {getAppSourceIdentity(matchOutput.bestPick.app).displayTag}
+                      </p>
+                    )}
                   </div>
                   <span className="font-mono text-sm font-bold text-[var(--positive-ink)] tabular-nums shrink-0">
                     {matchOutput.bestPick.matchPercent}%
@@ -338,46 +384,76 @@ export function PriorityMatcherSection({
                     {matchOutput.bestPick.missedMustHaves.join(' · ')}
                   </p>
                 )}
-                {matchOutput.bestPick.inCurrentList && onJumpToAppInResults && (
-                  <button
-                    type="button"
-                    onClick={() => onJumpToAppInResults(matchOutput.bestPick!.app.name)}
-                    className="mt-3 min-h-[36px] px-3.5 rounded-full bg-[var(--surface-container-lowest)] text-[var(--on-surface)] text-xs font-semibold cursor-pointer hover:bg-[var(--surface-container-high)] transition-colors"
-                  >
-                    View in Finder results
-                  </button>
+                {((onApplyOrder && activeMode === 'current' && matchOutput.allRanked.length >= 2) ||
+                  (matchOutput.bestPick.inCurrentList && onJumpToAppInResults)) && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {onApplyOrder && activeMode === 'current' && matchOutput.allRanked.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onApplyOrder(
+                            matchOutput.allRanked.map((item, i) => ({
+                              ...item.app,
+                              rank: i + 1,
+                            }))
+                          )
+                        }
+                        className="min-h-[38px] px-4 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <ArrowDownWideNarrow className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Apply order to found apps</span>
+                      </button>
+                    )}
+                    {matchOutput.bestPick.inCurrentList && onJumpToAppInResults && (
+                      <button
+                        type="button"
+                        onClick={() => onJumpToAppInResults(matchOutput.bestPick!.app.name)}
+                        className="min-h-[38px] px-3.5 rounded-full bg-[var(--surface-container-lowest)] text-[var(--on-surface)] text-xs font-semibold cursor-pointer hover:bg-[var(--surface-container-high)] transition-colors"
+                      >
+                        {jumpButtonLabel}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
               {matchOutput.runnerUps.length > 0 && (
                 <ol className="divide-y divide-[var(--outline-variant)]/40 rounded-2xl bg-[var(--surface-container-lowest)] border border-[var(--outline-variant)]/40 overflow-hidden">
-                  {matchOutput.runnerUps.map((item, idx) => (
-                    <li
-                      key={`${item.app.packageName || item.app.name}-${idx}`}
-                      className="px-4 py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[var(--on-surface)] truncate">
-                          <span className="font-mono text-xs text-[var(--on-surface-variant)] mr-2 tabular-nums">
-                            #{idx + 2}
-                          </span>
-                          {item.app.name}
-                        </p>
-                        {item.missedMustHaves.length > 0 ? (
-                          <p className="text-[11px] text-[var(--danger-ink)] truncate mt-0.5">
-                            Missed: {item.missedMustHaves[0]}
+                  {matchOutput.runnerUps.map((item, idx) => {
+                    const sourceTag = getAppSourceIdentity(item.app).displayTag;
+                    return (
+                      <li
+                        key={getAppUniqueKey(item.app)}
+                        className="px-4 py-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[var(--on-surface)] truncate">
+                            <span className="font-mono text-xs text-[var(--on-surface-variant)] mr-2 tabular-nums">
+                              #{idx + 2}
+                            </span>
+                            {item.app.name}
+                            {sourceTag && (
+                              <span className="ml-1.5 font-mono text-[11px] font-normal text-[var(--on-surface-variant)]">
+                                {sourceTag}
+                              </span>
+                            )}
                           </p>
-                        ) : item.matchedReasons.length > 0 ? (
-                          <p className="text-[11px] text-[var(--on-surface-variant)] truncate mt-0.5">
-                            {item.matchedReasons.slice(0, 2).join(' · ')}
-                          </p>
-                        ) : null}
-                      </div>
-                      <span className="font-mono text-xs font-bold text-[var(--on-surface-variant)] tabular-nums shrink-0">
-                        {item.matchPercent}%
-                      </span>
-                    </li>
-                  ))}
+                          {item.missedMustHaves.length > 0 ? (
+                            <p className="text-[11px] text-[var(--danger-ink)] truncate mt-0.5">
+                              Missed: {item.missedMustHaves[0]}
+                            </p>
+                          ) : item.matchedReasons.length > 0 ? (
+                            <p className="text-[11px] text-[var(--on-surface-variant)] truncate mt-0.5">
+                              {item.matchedReasons.slice(0, 2).join(' · ')}
+                            </p>
+                          ) : null}
+                        </div>
+                        <span className="font-mono text-xs font-bold text-[var(--on-surface-variant)] tabular-nums shrink-0">
+                          {item.matchPercent}%
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </div>

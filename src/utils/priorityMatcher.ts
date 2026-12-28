@@ -103,6 +103,7 @@ export interface ScoredMatch {
 export interface MatcherOutput {
   bestPick: ScoredMatch | null;
   runnerUps: ScoredMatch[];
+  allRanked: ScoredMatch[];
   headlineReason: string;
 }
 
@@ -227,7 +228,7 @@ export function runPriorityMatch(
   customKeywords: string
 ): MatcherOutput {
   if (pool.length === 0) {
-    return { bestPick: null, runnerUps: [], headlineReason: '' };
+    return { bestPick: null, runnerUps: [], allRanked: [], headlineReason: '' };
   }
 
   const activeEntries = (Object.entries(priorities) as Array<[PriorityId, PriorityWeight | undefined]>)
@@ -352,5 +353,5 @@ export function runPriorityMatch(
     }
   }
 
-  return { bestPick, runnerUps, headlineReason };
+  return { bestPick, runnerUps, allRanked: scored, headlineReason };
 }

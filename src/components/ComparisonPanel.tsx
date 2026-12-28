@@ -1,5 +1,6 @@
 import { Check, ExternalLink, Minus, X } from 'lucide-react';
 import type { AppRecommendation } from '../types.ts';
+import { getAppSourceIdentity, getAppUniqueKey } from '../utils/appIdentity.ts';
 import { getUniqueFeatures, hasDynamicColorSupport } from '../utils/exportMarkdown.ts';
 
 interface ComparisonPanelProps {
@@ -7,6 +8,25 @@ interface ComparisonPanelProps {
   onRemoveApp: (app: AppRecommendation) => void;
   onClearAll: () => void;
   onClose: () => void;
+}
+
+function AppRowLabel({ app, index }: { app: AppRecommendation; index: number }) {
+  const source = getAppSourceIdentity(app);
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+      <span className="font-mono text-[11px] font-semibold text-[var(--primary)] tabular-nums shrink-0">
+        #{index + 1}
+      </span>
+      <span className="text-xs font-semibold text-[var(--on-surface)] truncate">
+        {app.name}
+      </span>
+      {source.displayTag && (
+        <span className="text-[11px] font-mono text-[var(--on-surface-variant)] truncate max-w-full">
+          {source.displayTag}
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function ComparisonPanel({
@@ -51,34 +71,72 @@ export function ComparisonPanel({
 
       {/* Selected App Quick Remove Row */}
       <div className="mt-4 flex flex-wrap gap-2">
-        {apps.map((app) => (
-          <button
-            key={app.packageName || app.name}
-            type="button"
-            onClick={() => onRemoveApp(app)}
-            className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-full bg-[var(--secondary-container)] text-[var(--on-secondary-container)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer"
-            title={`Remove ${app.name} from comparison`}
-          >
-            <span>{app.name}</span>
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        ))}
+        {apps.map((app, idx) => {
+          const source = getAppSourceIdentity(app);
+          return (
+            <button
+              key={getAppUniqueKey(app)}
+              type="button"
+              onClick={() => onRemoveApp(app)}
+              className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-full bg-[var(--secondary-container)] text-[var(--on-secondary-container)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer max-w-full"
+              title={`Remove ${app.name}${source.displayTag ? ` (${source.displayTag})` : ''} from comparison`}
+            >
+              <span className="font-mono text-[11px] font-bold tabular-nums opacity-75 shrink-0">
+                #{idx + 1}
+              </span>
+              <span className="truncate">{app.name}</span>
+              {source.displayTag && (
+                <span className="font-mono text-[11px] opacity-75 truncate">
+                  · {source.displayTag}
+                </span>
+              )}
+              <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          );
+        })}
       </div>
 
       {/* Attribute-by-Attribute Mobile-Friendly Stack (zero horizontal scroll) */}
       <div className="mt-6 divide-y divide-[var(--outline-variant)]/40">
+        {/* Source / Owner / Publisher */}
+        <ComparisonRow title="Source owner / publisher">
+          {apps.map((app, idx) => {
+            const source = getAppSourceIdentity(app);
+            return (
+              <div
+                key={getAppUniqueKey(app)}
+                className="flex flex-col gap-0.5 py-2 sm:py-0 min-w-0"
+              >
+                <AppRowLabel app={app} index={idx} />
+                <span className="text-sm font-semibold text-[var(--on-surface)] break-all">
+                  {source.kind === 'oss-repo'
+                    ? source.label
+                    : app.developer || source.label || 'Unknown publisher'}
+                </span>
+                <span className="text-xs text-[var(--on-surface-variant)] font-mono break-all">
+                  {source.kind === 'oss-repo'
+                    ? app.developer && app.developer.toLowerCase() !== source.label.split('/')[0]?.toLowerCase()
+                      ? `OSS repo · ${app.developer}${app.packageName ? ` · ${app.packageName}` : ''}`
+                      : `OSS repo${app.packageName ? ` · ${app.packageName}` : ''}`
+                    : source.kind === 'playstore'
+                    ? `Play Store publisher${app.packageName ? ` · ${app.packageName}` : ''}`
+                    : app.packageName || (source.kind === 'fdroid' ? 'F-Droid listing' : 'App listing')}
+                </span>
+              </div>
+            );
+          })}
+        </ComparisonRow>
+
         {/* Minimum SDK & Android Version */}
         <ComparisonRow title="Minimum Android & SDK">
-          {apps.map((app) => {
+          {apps.map((app, idx) => {
             const android11Safe = app.minSdk > 0 && app.minSdk <= 30;
             return (
               <div
-                key={app.packageName || app.name}
-                className="flex flex-col gap-0.5 py-2 sm:py-0"
+                key={getAppUniqueKey(app)}
+                className="flex flex-col gap-0.5 py-2 sm:py-0 min-w-0"
               >
-                <span className="text-xs font-medium text-[var(--on-surface-variant)]">
-                  {app.name}
-                </span>
+                <AppRowLabel app={app} index={idx} />
                 <span className="text-sm font-semibold text-[var(--on-surface)] tabular-nums">
                   {app.minAndroidVersion}
                   {app.minSdk > 0 && (
@@ -101,14 +159,12 @@ export function ComparisonPanel({
 
         {/* License Type */}
         <ComparisonRow title="License type">
-          {apps.map((app) => (
+          {apps.map((app, idx) => (
             <div
-              key={app.packageName || app.name}
-              className="flex flex-col gap-0.5 py-2 sm:py-0"
+              key={getAppUniqueKey(app)}
+              className="flex flex-col gap-0.5 py-2 sm:py-0 min-w-0"
             >
-              <span className="text-xs font-medium text-[var(--on-surface-variant)]">
-                {app.name}
-              </span>
+              <AppRowLabel app={app} index={idx} />
               <span className="text-sm font-semibold text-[var(--on-surface)]">
                 {app.licenseType}
               </span>
@@ -122,16 +178,14 @@ export function ComparisonPanel({
 
         {/* Dynamic Color Support */}
         <ComparisonRow title="Dynamic color (Monet) & Compose">
-          {apps.map((app) => {
+          {apps.map((app, idx) => {
             const dynColor = hasDynamicColorSupport(app);
             return (
               <div
-                key={app.packageName || app.name}
-                className="flex flex-col gap-1 py-2 sm:py-0"
+                key={getAppUniqueKey(app)}
+                className="flex flex-col gap-1 py-2 sm:py-0 min-w-0"
               >
-                <span className="text-xs font-medium text-[var(--on-surface-variant)]">
-                  {app.name}
-                </span>
+                <AppRowLabel app={app} index={idx} />
                 <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--on-surface)]">
                   {dynColor ? (
                     <Check className="w-4 h-4 text-[var(--primary)] shrink-0" aria-hidden="true" />
@@ -150,14 +204,12 @@ export function ComparisonPanel({
 
         {/* Key MD3E Elements */}
         <ComparisonRow title="Material 3 Expressive elements">
-          {apps.map((app) => (
+          {apps.map((app, idx) => (
             <div
-              key={app.packageName || app.name}
-              className="flex flex-col gap-1 py-2 sm:py-0"
+              key={getAppUniqueKey(app)}
+              className="flex flex-col gap-1 py-2 sm:py-0 min-w-0"
             >
-              <span className="text-xs font-medium text-[var(--on-surface-variant)]">
-                {app.name}
-              </span>
+              <AppRowLabel app={app} index={idx} />
               <p className="text-sm text-[var(--on-surface)] leading-relaxed">
                 {app.md3eElements.join(' · ') || 'Material 3 styling'}
               </p>
@@ -167,17 +219,15 @@ export function ComparisonPanel({
 
         {/* Unique Features */}
         <ComparisonRow title="Unique features among selected">
-          {apps.map((app) => {
+          {apps.map((app, idx) => {
             const unique = getUniqueFeatures(app, apps);
             const displayList = unique.length > 0 ? unique.slice(0, 5) : app.features.slice(0, 3);
             return (
               <div
-                key={app.packageName || app.name}
-                className="flex flex-col gap-1.5 py-2 sm:py-0"
+                key={getAppUniqueKey(app)}
+                className="flex flex-col gap-1.5 py-2 sm:py-0 min-w-0"
               >
-                <span className="text-xs font-medium text-[var(--on-surface-variant)]">
-                  {app.name}
-                </span>
+                <AppRowLabel app={app} index={idx} />
                 <ul className="space-y-1 text-sm text-[var(--on-surface)] leading-snug">
                   {displayList.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
@@ -196,16 +246,14 @@ export function ComparisonPanel({
 
         {/* Latest Release & Download */}
         <ComparisonRow title="Latest release & download">
-          {apps.map((app) => {
+          {apps.map((app, idx) => {
             const primaryLink = app.downloadLinks[0] || (app.repoUrl ? { label: 'Source', url: app.repoUrl } : null);
             return (
               <div
-                key={app.packageName || app.name}
-                className="flex flex-col gap-1 py-2 sm:py-0"
+                key={getAppUniqueKey(app)}
+                className="flex flex-col gap-1 py-2 sm:py-0 min-w-0"
               >
-                <span className="text-xs font-medium text-[var(--on-surface-variant)]">
-                  {app.name}
-                </span>
+                <AppRowLabel app={app} index={idx} />
                 <span className="text-sm text-[var(--on-surface)] tabular-nums">
                   {app.latestVersion}
                   <span className="text-[var(--on-surface-variant)]"> · {app.lastUpdated}</span>

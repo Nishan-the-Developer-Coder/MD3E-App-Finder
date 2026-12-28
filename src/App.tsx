@@ -840,14 +840,9 @@ export default function App() {
                   setActiveTab('compare');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                onOpenPriorityMatcher={() => {
-                  setActiveTab('compare');
-                  setTimeout(() => {
-                    document
-                      .getElementById('priority-matcher')
-                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }, 60);
-                }}
+                savedApps={savedApps}
+                matcherPrefs={matcherPrefs}
+                onMatcherPrefsChange={setMatcherPrefs}
                 isBookmarked={isBookmarked}
                 onToggleBookmark={toggleBookmark}
                 personalization={personalization}
@@ -888,6 +883,15 @@ export default function App() {
             onToggleBookmark={toggleBookmark}
             initialLinks={compareInitialLinks}
             onConsumedInitialLinks={() => setCompareInitialLinks(undefined)}
+            personalization={personalization}
+            onRecordReorderFeedback={(input) => {
+              const nextProfile = recordReorderFeedback(personalization, input);
+              setPersonalization(nextProfile);
+              setMatcherPrefs((prev) => syncLearnedSignalsToMatcherPrefs(nextProfile, prev));
+            }}
+            onResetPersonalization={() => {
+              setPersonalization(emptyPersonalizationProfile());
+            }}
           />
         )}
 

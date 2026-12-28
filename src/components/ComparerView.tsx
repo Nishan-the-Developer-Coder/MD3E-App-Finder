@@ -3,11 +3,17 @@ import {
   AlertCircle,
   Bookmark,
   BookmarkCheck,
+  ChevronDown,
+  ChevronUp,
   Columns2,
   Download,
+  GripVertical,
   Link2,
   Plus,
+  RotateCcw,
+  Sparkles,
   Trash2,
+  Undo2,
 } from 'lucide-react';
 import type {
   AppRecommendation,
@@ -16,7 +22,19 @@ import type {
   ResearchResult,
   SavedAppEntry,
 } from '../types.ts';
+import {
+  formatDisambiguatedAppName,
+  getAppSourceIdentity,
+  getAppUniqueKey,
+} from '../utils/appIdentity.ts';
 import { hasDynamicColorSupport, triggerMarkdownDownload } from '../utils/exportMarkdown.ts';
+import {
+  DOWN_REASON_OPTIONS,
+  UP_REASON_OPTIONS,
+  hasActivePersonalization,
+  summarizePersonalization,
+  type PersonalizationProfile,
+} from '../utils/personalization.ts';
 import { fetchAppFromLink } from '../utils/staticLiveSearch.ts';
 import { ComparisonPanel } from './ComparisonPanel.tsx';
 import { PriorityMatcherSection } from './PriorityMatcherSection.tsx';
@@ -29,6 +47,16 @@ interface ComparerState {
   apps: AppRecommendation[];
 }
 
+interface PendingCompareReorder {
+  movedApp: AppRecommendation;
+  bypassedApps: AppRecommendation[];
+  fromRank: number;
+  toRank: number;
+  previousApps: AppRecommendation[];
+  reasonIds: string[];
+  note: string;
+}
+
 interface ComparerViewProps {
   currentResult: ResearchResult | null;
   savedApps: SavedAppEntry[];
@@ -39,6 +67,16 @@ interface ComparerViewProps {
   onToggleBookmark: (app: AppRecommendation, category: string) => void;
   initialLinks?: string[];
   onConsumedInitialLinks?: () => void;
+  personalization: PersonalizationProfile;
+  onRecordReorderFeedback: (input: {
+    movedApp: AppRecommendation;
+    bypassedApps: AppRecommendation[];
+    fromRank: number;
+    toRank: number;
+    reasonIds: string[];
+    note: string;
+  }) => void;
+  onResetPersonalization: () => void;
 }
 
 const DEFAULT_COMPARE_QUERY: ResearchQuery = {
@@ -85,8 +123,15 @@ function generateComparisonMarkdown(apps: AppRecommendation[]): string {
   lines.push(`Generated with MD3E App Finder on ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.`);
   lines.push('');
   for (const app of apps) {
-    lines.push(`## ${app.name}`);
-    lines.push(`- **Developer:** ${app.developer}`);
+    const source = getAppSourceIdentity(app);
+    lines.push(`## ${app.rank}. ${formatDisambiguatedAppName(app)}`);
+    if (source.kind === 'oss-repo') {
+      lines.push(`- **Repository:** ${source.label}`);
+    }
+    lines.push(`- **Developer / Publisher:** ${app.developer}`);
+    if (app.packageName) {
+      lines.push(`- **Package:** \`${app.packageName}\``);
+    }
     lines.push(`- **License:** ${app.licenseType} (${app.licenseName})`);
     lines.push(`- **Minimum Android:** ${app.minAndroidVersion}${app.minSdk > 0 ? ` (API ${app.minSdk})` : ''}`);
     lines.push(`- **Jetpack Compose:** ${app.usesJetpackCompose ? 'Yes' : 'No / Unverified'}`);
@@ -113,6 +158,9 @@ export function ComparerView({
   onToggleBookmark,
   initialLinks,
   onConsumedInitialLinks,
+  personalization,
+  onRecordReorderFeedback,
+  onResetPersonalization,
 }: ComparerViewProps) {
   const initial = useMemo(() => loadComparerState(), []);
   const [links, setLinks] = useState<string[]>(initial.links);
@@ -120,6 +168,82 @@ export function ComparerView({
   const [isComparing, setIsComparing] = useState(false);
   const [slotErrors, setSlotErrors] = useState<Record<number, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
+  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [pendingReorder, setPendingReorder] = useState<PendingCompareReorder | null>(null);
+  const [savedFeedbackMsg, setSavedFeedbackMsg] = useState<string | null>(null);
+
+  const performReorder = (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= comparedApps.length ||
+      toIdx >= comparedApps.length
+    ) {
+      return;
+    }
+    const previousApps = comparedApps;
+    const reordered = [...comparedApps];
+    const [movedItem] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, movedItem);
+
+    const bypassedApps =
+      toIdx < fromIdx
+        ? comparedApps.slice(toIdx, fromIdx)
+        : comparedApps.slice(fromIdx + 1, toIdx + 1);
+
+    const numbered = reordered.map((a, i) => ({ ...a, rank: i + 1 }));
+    setComparedApps(numbered);
+    setSavedFeedbackMsg(null);
+    setPendingReorder({
+      movedApp: numbered[toIdx],
+      bypassedApps,
+      fromRank: fromIdx + 1,
+      toRank: toIdx + 1,
+      previousApps,
+      reasonIds: [],
+      note: '',
+    });
+  };
+
+  const handleToggleReason = (id: string) => {
+    setPendingReorder((prev) => {
+      if (!prev) return prev;
+      const exists = prev.reasonIds.includes(id);
+      return {
+        ...prev,
+        reasonIds: exists
+          ? prev.reasonIds.filter((r) => r !== id)
+          : [...prev.reasonIds, id],
+      };
+    });
+  };
+
+  const handleSaveFeedback = () => {
+    if (!pendingReorder) return;
+    onRecordReorderFeedback({
+      movedApp: pendingReorder.movedApp,
+      bypassedApps: pendingReorder.bypassedApps,
+      fromRank: pendingReorder.fromRank,
+      toRank: pendingReorder.toRank,
+      reasonIds: pendingReorder.reasonIds,
+      note: pendingReorder.note,
+    });
+    setSavedFeedbackMsg(
+      `Got it — future finds will adapt to your preference for ${formatDisambiguatedAppName(pendingReorder.movedApp)}.`
+    );
+    setPendingReorder(null);
+  };
+
+  const handleUndoReorder = () => {
+    if (!pendingReorder) return;
+    setComparedApps(pendingReorder.previousApps);
+    setPendingReorder(null);
+  };
+
+  const isPersonalized = hasActivePersonalization(personalization);
+  const persSummary = summarizePersonalization(personalization);
 
   useEffect(() => {
     try {
@@ -203,14 +327,19 @@ export function ComparerView({
 
   const quickPickPool = useMemo(() => {
     const seen = new Set<string>();
-    const out: Array<{ name: string; link: string }> = [];
+    const out: Array<{ name: string; tag: string; link: string; key: string }> = [];
     const addList = (apps: AppRecommendation[]) => {
       for (const app of apps) {
         const link = appLinkCandidate(app);
-        const key = (app.packageName || app.name).toLowerCase();
+        const key = getAppUniqueKey(app);
         if (!link || seen.has(key)) continue;
         seen.add(key);
-        out.push({ name: app.name, link });
+        out.push({
+          name: app.name,
+          tag: getAppSourceIdentity(app).displayTag,
+          link,
+          key,
+        });
       }
     };
     if (currentResult) addList(currentResult.apps);
@@ -236,14 +365,14 @@ export function ComparerView({
       const bestSdk = [...withSdk].sort((a, b) => a.minSdk - b.minSdk)[0];
       items.push({
         label: 'Broadest Android support',
-        value: `${bestSdk.name} (${bestSdk.minAndroidVersion}, API ${bestSdk.minSdk})`,
+        value: `${formatDisambiguatedAppName(bestSdk)} (${bestSdk.minAndroidVersion}, API ${bestSdk.minSdk})`,
       });
     }
     const fossApps = comparedApps.filter((a) => a.isOpenSource);
     if (fossApps.length > 0) {
       items.push({
         label: 'Verified FOSS',
-        value: fossApps.map((a) => a.name).join(', '),
+        value: fossApps.map(formatDisambiguatedAppName).join(', '),
       });
     }
     const bestMd3 = [...comparedApps].sort(
@@ -254,7 +383,7 @@ export function ComparerView({
     if (bestMd3 && (bestMd3.md3eElements.length > 0 || bestMd3.usesJetpackCompose)) {
       items.push({
         label: 'Strongest Material / Compose signals',
-        value: bestMd3.name,
+        value: formatDisambiguatedAppName(bestMd3),
       });
     }
     const directApk = comparedApps.filter((a) =>
@@ -263,7 +392,7 @@ export function ComparerView({
     if (directApk.length > 0) {
       items.push({
         label: 'Direct APK / F-Droid ready',
-        value: directApk.map((a) => a.name).join(', '),
+        value: directApk.map(formatDisambiguatedAppName).join(', '),
       });
     }
     return items;
@@ -385,12 +514,17 @@ export function ComparerView({
             <div className="flex flex-wrap gap-2">
               {quickPickPool.map((item) => (
                 <button
-                  key={item.link}
+                  key={item.key}
                   type="button"
                   onClick={() => fillQuickPick(item.link)}
-                  className="min-h-[38px] px-3.5 rounded-full bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
+                  className="min-h-[38px] px-3.5 rounded-full bg-[var(--surface-container)] text-[var(--on-surface)] hover:bg-[var(--secondary-container)] hover:text-[var(--on-secondary-container)] text-xs font-medium inline-flex items-center gap-1 max-w-full cursor-pointer transition-colors"
                 >
-                  + {item.name}
+                  <span className="truncate">+ {item.name}</span>
+                  {item.tag && (
+                    <span className="font-mono text-[11px] opacity-70 truncate">
+                      · {item.tag}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -477,39 +611,306 @@ export function ComparerView({
             </section>
           )}
 
+          {/* Reorderable Compare Rank List */}
+          <section aria-label="Rank order of compared apps">
+            <div className="mb-3">
+              <h2 className="text-base sm:text-lg font-bold text-[var(--on-surface)] tracking-tight">
+                Your rank order
+              </h2>
+              <p className="text-xs text-[var(--on-surface-variant)] mt-0.5">
+                Drag or use ↑↓ to reorder compared apps — updates the comparison columns and personalizes upcoming finds.
+              </p>
+            </div>
+
+            {isPersonalized && !pendingReorder && (
+              <div className="mb-3 rounded-2xl bg-[var(--secondary-container)]/55 border border-[var(--outline-variant)]/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p className="text-[var(--on-secondary-container)] flex items-center gap-1.5 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--primary)]" aria-hidden="true" />
+                  <span className="font-semibold">Personalized:</span>
+                  <span className="truncate">{persSummary}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={onResetPersonalization}
+                  className="min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold text-[var(--primary)] hover:bg-[var(--surface-container-lowest)]/70 inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                >
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
+            )}
+
+            <ol className="rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 divide-y divide-[var(--outline-variant)]/40 overflow-hidden">
+              {comparedApps.map((app, idx) => {
+                const source = getAppSourceIdentity(app);
+                const isDragging = draggedIdx === idx;
+                const isDragOver = dragOverIdx === idx && draggedIdx !== idx;
+                return (
+                  <li
+                    key={getAppUniqueKey(app)}
+                    draggable={comparedApps.length > 1}
+                    onDragStart={(e) => {
+                      setDraggedIdx(idx);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(idx));
+                    }}
+                    onDragOver={(e) => {
+                      if (draggedIdx === null) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverIdx !== idx) setDragOverIdx(idx);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverIdx === idx) setDragOverIdx(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = draggedIdx ?? Number(e.dataTransfer.getData('text/plain'));
+                      setDraggedIdx(null);
+                      setDragOverIdx(null);
+                      if (Number.isInteger(from)) {
+                        performReorder(from, idx);
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setDraggedIdx(null);
+                      setDragOverIdx(null);
+                    }}
+                    className={`flex items-center gap-2 px-3 sm:px-4 py-3 transition-colors m3-ease ${
+                      isDragging
+                        ? 'opacity-50 bg-[var(--surface-container)]'
+                        : isDragOver
+                        ? 'bg-[var(--primary-container)]/35 ring-2 ring-inset ring-[var(--primary)]/50'
+                        : 'hover:bg-[var(--surface-container)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      title="Drag to reorder"
+                      className="hidden sm:flex items-center justify-center w-6 h-10 text-[var(--outline)] hover:text-[var(--on-surface-variant)] cursor-grab active:cursor-grabbing shrink-0"
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </span>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-baseline gap-2 min-w-0">
+                        <span className="font-mono text-xs font-semibold text-[var(--primary)] tabular-nums shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <span className="text-sm sm:text-base font-semibold text-[var(--on-surface)] truncate">
+                          {app.name}
+                        </span>
+                      </div>
+                      {source.displayTag && (
+                        <p className="mt-0.5 font-mono text-[11px] sm:text-xs text-[var(--on-surface-variant)] truncate">
+                          {source.kind === 'oss-repo' ? `OSS · ${source.label}` : source.displayTag}
+                        </p>
+                      )}
+                      <p className="mt-0.5 text-xs text-[var(--on-surface-variant)] leading-snug">
+                        {app.licenseType} <span aria-hidden="true">·</span>{' '}
+                        <span className="tabular-nums">
+                          {app.minAndroidVersion}
+                          {app.minSdk > 0 ? ` (API ${app.minSdk})` : ''}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => performReorder(idx, idx - 1)}
+                        aria-label={`Move ${formatDisambiguatedAppName(app)} up`}
+                        title="Move up"
+                        className="min-h-[30px] min-w-[34px] rounded-lg flex items-center justify-center text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] hover:text-[var(--on-surface)] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      >
+                        <ChevronUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === comparedApps.length - 1}
+                        onClick={() => performReorder(idx, idx + 1)}
+                        aria-label={`Move ${formatDisambiguatedAppName(app)} down`}
+                        title="Move down"
+                        className="min-h-[30px] min-w-[34px] rounded-lg flex items-center justify-center text-[var(--on-surface-variant)] hover:bg-[var(--surface-container-high)] hover:text-[var(--on-surface)] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+
+            {/* Inline "Why did you reorder?" prompt */}
+            {pendingReorder && (() => {
+              const movedUp = pendingReorder.toRank < pendingReorder.fromRank;
+              const options = movedUp ? UP_REASON_OPTIONS : DOWN_REASON_OPTIONS;
+              return (
+                <div
+                  role="region"
+                  aria-live="polite"
+                  aria-label="Explain why you reordered this compared app"
+                  className="mt-3 rounded-[24px] bg-[var(--primary-container)]/45 dark:bg-[var(--primary-container)]/35 border border-[var(--primary)]/25 p-4 sm:p-5 space-y-3.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[var(--primary)]">
+                        Moved #{pendingReorder.fromRank} → #{pendingReorder.toRank}
+                      </p>
+                      <h3 className="text-sm sm:text-base font-bold text-[var(--on-surface)] mt-0.5">
+                        Why did you move {formatDisambiguatedAppName(pendingReorder.movedApp)} {movedUp ? 'higher' : 'lower'}?
+                      </h3>
+                      <p className="text-xs text-[var(--on-surface-variant)] mt-0.5">
+                        We&apos;ll use your answer to automatically personalize upcoming searches.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleUndoReorder}
+                      className="min-h-[36px] px-3 rounded-full bg-[var(--surface-container-lowest)] text-[var(--on-surface)] hover:bg-[var(--surface-container-high)] text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Undo</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Reasons">
+                    {options.map((opt) => {
+                      const active = pendingReorder.reasonIds.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleToggleReason(opt.id)}
+                          className={`min-h-[38px] px-3.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--primary)] text-[var(--on-primary)] font-semibold'
+                              : 'bg-[var(--surface-container-lowest)] text-[var(--on-surface)] hover:bg-[var(--surface-container-high)]'
+                          }`}
+                        >
+                          {active ? `✓ ${opt.label}` : opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <label htmlFor="compare-reorder-why-note" className="sr-only">
+                      Optional note about why you reordered this app
+                    </label>
+                    <input
+                      id="compare-reorder-why-note"
+                      type="text"
+                      value={pendingReorder.note}
+                      onChange={(e) =>
+                        setPendingReorder((prev) =>
+                          prev ? { ...prev, note: e.target.value.slice(0, 180) } : prev
+                        )
+                      }
+                      placeholder="Optional note (e.g., cleaner widget, prefer radar, avoid clutter)"
+                      className="w-full min-h-[44px] px-4 rounded-2xl bg-[var(--surface-container-lowest)] text-[var(--on-surface)] placeholder:text-[var(--outline)] border border-[var(--outline-variant)]/70 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/25 text-base"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveFeedback}
+                      className="min-h-[42px] px-5 rounded-full bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Save &amp; personalize</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingReorder(null)}
+                      className="min-h-[42px] px-4 rounded-full bg-[var(--surface-container-lowest)] text-[var(--on-surface-variant)] hover:text-[var(--on-surface)] text-xs sm:text-sm font-medium cursor-pointer transition-colors"
+                    >
+                      Keep order only
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {savedFeedbackMsg && !pendingReorder && (
+              <div
+                role="status"
+                className="mt-3 rounded-2xl bg-[var(--positive-surface)] border border-[var(--positive-ink)]/15 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-[var(--positive-ink)]"
+              >
+                <span className="font-medium">{savedFeedbackMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setSavedFeedbackMsg(null)}
+                  className="text-xs font-semibold hover:underline shrink-0 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </section>
+
           <ComparisonPanel
             apps={comparedApps}
             onRemoveApp={(app) => {
-              const key = (app.packageName || app.name).toLowerCase();
+              const key = getAppUniqueKey(app);
               setComparedApps((prev) =>
-                prev.filter((a) => (a.packageName || a.name).toLowerCase() !== key)
+                prev
+                  .filter((a) => getAppUniqueKey(a) !== key)
+                  .map((a, i) => ({ ...a, rank: i + 1 }))
               );
             }}
-            onClearAll={() => setComparedApps([])}
-            onClose={() => setComparedApps([])}
+            onClearAll={() => {
+              setComparedApps([]);
+              setPendingReorder(null);
+            }}
+            onClose={() => {
+              setComparedApps([]);
+              setPendingReorder(null);
+            }}
           />
 
           {/* Per-app bookmark & expandable screenshots */}
           <section className="space-y-4" aria-label="Compared app details and screenshots">
-            {comparedApps.map((app) => {
+            {comparedApps.map((app, idx) => {
               const saved = isBookmarked(app);
+              const source = getAppSourceIdentity(app);
               return (
                 <article
-                  key={app.packageName || app.name}
+                  key={getAppUniqueKey(app)}
                   className="rounded-[24px] bg-[var(--surface-container-low)] border border-[var(--outline-variant)]/50 p-4 sm:p-6"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h3 className="text-lg font-bold text-[var(--on-surface)]">{app.name}</h3>
-                      <p className="text-xs text-[var(--on-surface-variant)] mt-0.5">
+                      <p className="text-xs text-[var(--on-surface-variant)]">
+                        <span className="font-mono font-semibold text-[var(--primary)] tabular-nums">
+                          Rank {idx + 1}
+                        </span>
+                        {source.displayTag && (
+                          <>
+                            {' '}
+                            <span aria-hidden="true">·</span>{' '}
+                            <span className="font-mono text-[var(--on-surface)] font-medium">
+                              {source.kind === 'oss-repo' ? `OSS ${source.label}` : source.displayTag}
+                            </span>
+                          </>
+                        )}
+                      </p>
+                      <h3 className="text-lg font-bold text-[var(--on-surface)] mt-0.5">{app.name}</h3>
+                      <p className="text-xs text-[var(--on-surface-variant)] mt-0.5 break-all">
                         {app.developer} · {app.licenseType} ({app.licenseName})
+                        {app.packageName ? ` · ${app.packageName}` : ''}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => onToggleBookmark(app, 'Comparison')}
                       aria-label={
-                        saved ? `Remove ${app.name} from favorites` : `Save ${app.name} to favorites`
+                        saved
+                          ? `Remove ${formatDisambiguatedAppName(app)} from favorites`
+                          : `Save ${formatDisambiguatedAppName(app)} to favorites`
                       }
                       className="min-h-[44px] min-w-[44px] shrink-0 rounded-full flex items-center justify-center bg-[var(--surface-container)] hover:bg-[var(--primary-container)] text-[var(--on-surface)] cursor-pointer transition-colors"
                     >
