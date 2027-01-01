@@ -107,7 +107,7 @@ service cloud.firestore {
         appData.developer is string && appData.developer.size() <= 160 &&
         appData.packageName is string && appData.packageName.size() <= 200 &&
         appData.summary is string && appData.summary.size() <= 1500 &&
-        appData.licenseType in ['FOSS', 'Free Proprietary'] &&
+        appData.licenseType in ['FOSS', 'Source-Available', 'Free Proprietary'] &&
         appData.licenseName is string && appData.licenseName.size() <= 120 &&
         appData.isOpenSource is bool &&
         (!('repoUrl' in appData) || isValidOptionalString(appData.repoUrl, 500)) &&
@@ -147,7 +147,7 @@ service cloud.firestore {
           'mustHaveFeatures'
         ]) &&
         queryData.category is string && queryData.category.size() >= 1 && queryData.category.size() <= 120 &&
-        queryData.licenseMode in ['strict-foss', 'include-free-non-foss'] &&
+        queryData.licenseMode in ['strict-foss', 'include-source-available', 'include-free-non-foss'] &&
         queryData.materialType in ['any', 'material-you', 'material-3', 'material-3-expressive'] &&
         queryData.minAndroidSdk is number && queryData.minAndroidSdk >= 0 && queryData.minAndroidSdk <= 40 &&
         queryData.mustHaveFeatures is string && queryData.mustHaveFeatures.size() <= 300;

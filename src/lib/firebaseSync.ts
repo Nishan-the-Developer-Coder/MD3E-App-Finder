@@ -79,7 +79,12 @@ function sanitizeAppForFirestore(app: AppRecommendation): Record<string, unknown
     developer: clip(app.developer, 160),
     packageName: clip(app.packageName, 200),
     summary: clip(app.summary, 1500),
-    licenseType: app.licenseType === 'Free Proprietary' ? 'Free Proprietary' : 'FOSS',
+    licenseType:
+      app.licenseType === 'Free Proprietary'
+        ? 'Free Proprietary'
+        : app.licenseType === 'Source-Available'
+        ? 'Source-Available'
+        : 'FOSS',
     licenseName: clip(app.licenseName, 120),
     isOpenSource: Boolean(app.isOpenSource),
     minAndroidVersion: clip(app.minAndroidVersion, 60),

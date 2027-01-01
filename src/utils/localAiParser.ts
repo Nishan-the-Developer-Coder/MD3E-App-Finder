@@ -96,6 +96,8 @@ export function parsePromptLocally(prompt: string): AiSuggestResponse {
   const licenseMode: LicenseMode =
     /\b(non[- ]?foss|closed[- ]?source|proprietary|include free|play store|any license)\b/i.test(text)
       ? 'include-free-non-foss'
+      : /\b(source[- ]?available|non[- ]?commercial|cc\s*by[- ]?nc)\b/i.test(text)
+      ? 'include-source-available'
       : 'strict-foss';
 
   let minAndroidSdk = 0;

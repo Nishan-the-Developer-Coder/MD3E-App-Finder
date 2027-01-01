@@ -707,7 +707,9 @@ export function ComparerView({
                         </p>
                       )}
                       <p className="mt-0.5 text-xs text-[var(--on-surface-variant)] leading-snug">
-                        {app.licenseType} <span aria-hidden="true">·</span>{' '}
+                        <span className="font-medium text-[var(--on-surface)]">{app.licenseType}</span>
+                        {app.licenseName ? ` (${app.licenseName})` : ''}{' '}
+                        <span aria-hidden="true">·</span>{' '}
                         <span className="tabular-nums">
                           {app.minAndroidVersion}
                           {app.minSdk > 0 ? ` (API ${app.minSdk})` : ''}

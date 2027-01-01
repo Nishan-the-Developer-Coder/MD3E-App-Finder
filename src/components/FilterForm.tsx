@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, Search } from 'lucide-react'
 import {
   ANDROID_VERSION_OPTIONS,
   MATERIAL_TYPE_OPTIONS,
+  formatLicenseModeShort,
   formatMaterialTypeLabel,
   formatMinAndroidLabel,
   type LicenseMode,
@@ -105,8 +106,7 @@ export function FilterForm({
     onSubmit();
   };
 
-  const licenseLabel =
-    query.licenseMode === 'strict-foss' ? 'Strict FOSS' : 'FOSS + Free ad-free';
+  const licenseLabel = formatLicenseModeShort(query.licenseMode);
 
   return (
     <form
@@ -297,7 +297,7 @@ export function FilterForm({
               License preference
             </span>
             <div
-              className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[var(--surface-container-high)]"
+              className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-2xl bg-[var(--surface-container-high)]"
               role="radiogroup"
               aria-label="License preference"
             >
@@ -306,12 +306,17 @@ export function FilterForm({
                   {
                     value: 'strict-foss' as LicenseMode,
                     title: 'Strict FOSS only',
-                    desc: 'Public code on GitHub, GitLab, or F-Droid',
+                    desc: 'OSI/FSF & F-Droid approved licenses only',
+                  },
+                  {
+                    value: 'include-source-available' as LicenseMode,
+                    title: 'FOSS + Source-Available',
+                    desc: 'Public GitHub/GitLab repos incl. CC BY-NC & custom',
                   },
                   {
                     value: 'include-free-non-foss' as LicenseMode,
                     title: 'Include free non-FOSS',
-                    desc: 'Closed-source allowed if 100% free, zero ads & trackers',
+                    desc: 'Also allow free Play Store apps with no ads/trackers',
                   },
                 ] as const
               ).map((opt) => {

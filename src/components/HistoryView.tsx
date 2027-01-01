@@ -1,5 +1,6 @@
 import { ArrowRight, Search, Trash2 } from 'lucide-react';
 import {
+  formatLicenseModeShort,
   formatMaterialTypeLabel,
   formatMinAndroidLabel,
   type ResearchResult,
@@ -93,7 +94,7 @@ export function HistoryView({
                 <p className="mt-0.5 text-xs text-[var(--outline)]">
                   {formatMaterialTypeLabel(item.query.materialType)}{' '}
                   <span aria-hidden="true">·</span>{' '}
-                  {item.query.licenseMode === 'strict-foss' ? 'Strict FOSS' : 'Free Non-FOSS allowed'}{' '}
+                  {formatLicenseModeShort(item.query.licenseMode)}{' '}
                   <span aria-hidden="true">·</span>{' '}
                   {formatMinAndroidLabel(
                     typeof item.query.minAndroidSdk === 'number'

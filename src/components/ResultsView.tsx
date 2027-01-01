@@ -19,6 +19,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import {
+  formatLicenseModeLabel,
   formatMaterialTypeLabel,
   formatMinAndroidLabel,
   type AppRecommendation,
@@ -244,8 +245,7 @@ export function ResultsView({
     document.getElementById(`app-card-${rank}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const licenseSummary =
-    result.query.licenseMode === 'strict-foss' ? 'Strict FOSS Only' : 'Free Non-FOSS Included';
+  const licenseSummary = formatLicenseModeLabel(result.query.licenseMode);
   const materialSummary = formatMaterialTypeLabel(result.query.materialType);
   const androidSummary = formatMinAndroidLabel(
     typeof result.query.minAndroidSdk === 'number'
@@ -480,7 +480,9 @@ export function ResultsView({
                 {topPick.name}
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-[var(--on-surface-variant)]">
-                {topPick.developer} <span aria-hidden="true">·</span> {topPick.licenseType}{' '}
+                {topPick.developer} <span aria-hidden="true">·</span>{' '}
+                <span className="font-medium text-[var(--on-surface)]">{topPick.licenseType}</span>
+                {topPick.licenseName ? ` (${topPick.licenseName})` : ''}{' '}
                 <span aria-hidden="true">·</span>{' '}
                 <span className="tabular-nums">
                   {topPick.minAndroidVersion}
@@ -665,7 +667,9 @@ export function ResultsView({
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-[var(--on-surface-variant)] leading-snug">
-                    {app.licenseType} <span aria-hidden="true">·</span>{' '}
+                    <span className="font-medium text-[var(--on-surface)]">{app.licenseType}</span>
+                    {app.licenseName ? ` (${app.licenseName})` : ''}{' '}
+                    <span aria-hidden="true">·</span>{' '}
                     <span className="tabular-nums">
                       {app.minAndroidVersion}
                       {app.minSdk > 0 ? ` (API ${app.minSdk})` : ''}

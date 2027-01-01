@@ -1,4 +1,5 @@
-export type LicenseMode = 'strict-foss' | 'include-free-non-foss';
+export type LicenseMode = 'strict-foss' | 'include-source-available' | 'include-free-non-foss';
+export type LicenseType = 'FOSS' | 'Source-Available' | 'Free Proprietary';
 export type MaterialType = 'any' | 'material-you' | 'material-3' | 'material-3-expressive';
 
 export interface ResearchQuery {
@@ -10,6 +11,18 @@ export interface ResearchQuery {
   mustHaveFeatures: string;
   /** Legacy field kept optional only for migrating old localStorage history items. */
   androidSupport?: 'strict-api-30' | 'any';
+}
+
+export function formatLicenseModeLabel(mode: LicenseMode): string {
+  if (mode === 'strict-foss') return 'Strict FOSS Only';
+  if (mode === 'include-source-available') return 'FOSS + Source-Available';
+  return 'Free Non-FOSS Included';
+}
+
+export function formatLicenseModeShort(mode: LicenseMode): string {
+  if (mode === 'strict-foss') return 'Strict FOSS';
+  if (mode === 'include-source-available') return 'FOSS + Source-Available';
+  return 'All free';
 }
 
 export interface AndroidVersionOption {
@@ -95,9 +108,16 @@ export function normalizeQuery(raw: Partial<ResearchQuery> & { category?: string
   const materialType: MaterialType =
     raw.materialType && validMaterials.includes(raw.materialType) ? raw.materialType : 'any';
 
+  const licenseMode: LicenseMode =
+    raw.licenseMode === 'include-free-non-foss'
+      ? 'include-free-non-foss'
+      : raw.licenseMode === 'include-source-available'
+      ? 'include-source-available'
+      : 'strict-foss';
+
   return {
     category: typeof raw.category === 'string' ? raw.category : '',
-    licenseMode: raw.licenseMode === 'include-free-non-foss' ? 'include-free-non-foss' : 'strict-foss',
+    licenseMode,
     materialType,
     minAndroidSdk,
     mustHaveFeatures: typeof raw.mustHaveFeatures === 'string' ? raw.mustHaveFeatures : '',
@@ -126,7 +146,7 @@ export interface AppRecommendation {
   developer: string;
   packageName: string;
   summary: string;
-  licenseType: 'FOSS' | 'Free Proprietary';
+  licenseType: LicenseType;
   licenseName: string;
   isOpenSource: boolean;
   repoUrl?: string;

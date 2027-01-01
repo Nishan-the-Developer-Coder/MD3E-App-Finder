@@ -47,9 +47,9 @@ export function getUniqueFeatures(
 }
 
 function formatLicenseLabel(mode: ResearchResult['query']['licenseMode']): string {
-  return mode === 'strict-foss'
-    ? 'Strict FOSS Only (Open-source)'
-    : 'Include Free Non-FOSS (Zero ads & trackers)';
+  if (mode === 'strict-foss') return 'Strict FOSS Only (Open-source)';
+  if (mode === 'include-source-available') return 'FOSS + Source-Available (Public repos)';
+  return 'Include Free Non-FOSS (Zero ads & trackers)';
 }
 
 function formatAndroidLabel(query: ResearchResult['query']): string {

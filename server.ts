@@ -197,13 +197,16 @@ interface DownloadLinkPayload {
   url: string;
 }
 
+type LicenseMode = 'strict-foss' | 'include-source-available' | 'include-free-non-foss';
+type LicenseType = 'FOSS' | 'Source-Available' | 'Free Proprietary';
+
 interface AppRecommendationPayload {
   rank: number;
   name: string;
   developer: string;
   packageName: string;
   summary: string;
-  licenseType: 'FOSS' | 'Free Proprietary';
+  licenseType: LicenseType;
   licenseName: string;
   isOpenSource: boolean;
   repoUrl?: string;
@@ -230,7 +233,7 @@ interface ResearchResultPayload {
   timestamp: string;
   query: {
     category: string;
-    licenseMode: 'strict-foss' | 'include-free-non-foss';
+    licenseMode: LicenseMode;
     materialType: MaterialType;
     minAndroidSdk: number;
     mustHaveFeatures: string;
@@ -260,6 +263,7 @@ interface LiveCandidate {
   lastUpdated?: string;
   pushedAt?: string;
   licenseSpdx?: string;
+  licenseType: LicenseType;
   isOpenSource: boolean;
   stars: number;
   archived: boolean;
@@ -300,15 +304,201 @@ function sdkToAndroidLabel(minSdk: number): string {
 
 // Strict OSI / FSF / F-Droid accepted FOSS license patterns
 const FOSS_LICENSE_REGEX =
-  /\b(GPL|AGPL|LGPL|APACHE|MIT|BSD|MPL|ISC|EPL|UNLICENSE|WTFPL|CC0|ZLIB|BSL|EUPL|CDDL|CPOL|ARTISTIC)\b/i;
+  /\b(GPL|AGPL|LGPL|APACHE|MIT|BSD|MPL|ISC|EPL|UNLICENSE|WTFPL|CC0|ZLIB|BSL[- ]?1\.0|EUPL|CDDL|CPOL|ARTISTIC)\b/i;
+
+function parseLicenseMode(raw: unknown): LicenseMode {
+  if (raw === 'include-free-non-foss') return 'include-free-non-foss';
+  if (raw === 'include-source-available') return 'include-source-available';
+  return 'strict-foss';
+}
+
+function passesLicenseMode(licenseType: LicenseType, mode: LicenseMode): boolean {
+  if (mode === 'strict-foss') return licenseType === 'FOSS';
+  if (mode === 'include-source-available') {
+    return licenseType === 'FOSS' || licenseType === 'Source-Available';
+  }
+  return true;
+}
 
 function checkIsOpenSourceLicense(spdx?: string, source?: string): boolean {
   if (source === 'fdroid') return true;
   if (!spdx) return false;
-  if (/noassertion|proprietary|commercial|source[- ]available|all rights reserved|custom/i.test(spdx)) {
+  if (
+    /noassertion|proprietary|commercial|non[- ]?commercial|by[- ]?nc|source[- ]available|all rights reserved|custom|bsl[- ]?1\.1|business source|sspl|polyform|commons clause|elastic[- ]?2|fsl|fair source/i.test(
+      spdx
+    )
+  ) {
     return false;
   }
   return FOSS_LICENSE_REGEX.test(spdx);
+}
+
+function extractLicenseFromText(rawText: string): {
+  licenseName: string;
+  licenseType: LicenseType;
+  isOpenSource: boolean;
+} | null {
+  const text = rawText.slice(0, 2600);
+  if (!text.trim()) return null;
+
+  // Check restrictive / source-available licenses BEFORE broad FOSS tokens
+  const ccMatch = text.match(
+    /\bCC[\s_-]*BY[\s_-]*NC(?:[\s_-]*(SA|ND))?(?:[\s_-]*(\d\.\d))?\b/i
+  );
+  if (ccMatch) {
+    const suffix = ccMatch[1] ? `-${ccMatch[1].toUpperCase()}` : '';
+    const ver = ccMatch[2] ? ` ${ccMatch[2]}` : '';
+    return {
+      licenseName: `CC BY-NC${suffix}${ver}`,
+      licenseType: 'Source-Available',
+      isOpenSource: false,
+    };
+  }
+  const ccFullMatch = text.match(
+    /Creative Commons Attribution[\s-]*NonCommercial(?:[\s-]*(ShareAlike|NoDerivatives|NoDerivs))?(?:\s+(\d\.\d))?/i
+  );
+  if (ccFullMatch) {
+    const mod = ccFullMatch[1]
+      ? /share/i.test(ccFullMatch[1])
+        ? '-SA'
+        : '-ND'
+      : '';
+    const ver = ccFullMatch[2] ? ` ${ccFullMatch[2]}` : ' 4.0';
+    return {
+      licenseName: `CC BY-NC${mod}${ver}`,
+      licenseType: 'Source-Available',
+      isOpenSource: false,
+    };
+  }
+  if (/polyform\s+noncommercial/i.test(text)) {
+    return { licenseName: 'PolyForm Noncommercial', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/polyform\s+small\s+business/i.test(text)) {
+    return { licenseName: 'PolyForm Small Business', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/business source license|\bBSL[- ]?1\.1\b/i.test(text)) {
+    return { licenseName: 'BSL-1.1', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/server side public license|\bSSPL\b/i.test(text)) {
+    return { licenseName: 'SSPL', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/elastic license\s*2/i.test(text)) {
+    return { licenseName: 'Elastic-2.0', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/commons clause/i.test(text)) {
+    return { licenseName: 'Commons Clause', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/fair source license|\bFSL[- ]?1\.\d\b/i.test(text)) {
+    return { licenseName: 'FSL (Fair Source)', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/\bnon[- ]commercial\b|\bno commercial use\b|\bcommercial use.+not allowed\b/i.test(text)) {
+    return { licenseName: 'Non-Commercial (Source-Available)', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/\bsource[- ]available\b/i.test(text)) {
+    return { licenseName: 'Source-Available', licenseType: 'Source-Available', isOpenSource: false };
+  }
+  if (/\ball rights reserved\b/i.test(text)) {
+    return { licenseName: 'All Rights Reserved', licenseType: 'Source-Available', isOpenSource: false };
+  }
+
+  // Standard OSI / FSF FOSS licenses
+  const fossPatterns: Array<[RegExp, string]> = [
+    [/\bAGPL[- ]?3(?:\.0)?\b|GNU Affero General Public License.*3/i, 'AGPL-3.0'],
+    [/\bGPL[- ]?3(?:\.0)?\b|GNU General Public License.*version 3/i, 'GPL-3.0'],
+    [/\bGPL[- ]?2(?:\.0)?\b|GNU General Public License.*version 2/i, 'GPL-2.0'],
+    [/\bLGPL[- ]?3(?:\.0)?\b|GNU Lesser General Public License.*3/i, 'LGPL-3.0'],
+    [/\bLGPL[- ]?2\.1\b|GNU Lesser General Public License.*2\.1/i, 'LGPL-2.1'],
+    [/\bApache[- ]2\.0\b|Apache License.*Version 2\.0/i, 'Apache-2.0'],
+    [/\bMPL[- ]?2\.0\b|Mozilla Public License.*2\.0/i, 'MPL-2.0'],
+    [/\bMIT License\b|\bPermission is hereby granted, free of charge\b/i, 'MIT'],
+    [/\bBSD[- ]3[- ]Clause\b/i, 'BSD-3-Clause'],
+    [/\bBSD[- ]2[- ]Clause\b/i, 'BSD-2-Clause'],
+    [/\bISC License\b/i, 'ISC'],
+    [/\bEPL[- ]?2\.0\b|Eclipse Public License.*2\.0/i, 'EPL-2.0'],
+    [/\bCC0[- ]1\.0\b|Creative Commons Zero/i, 'CC0-1.0'],
+    [/\bUnlicense\b|public domain dedication/i, 'Unlicense'],
+    [/\bEUPL[- ]?1\.2\b/i, 'EUPL-1.2'],
+    [/\bBSL[- ]?1\.0\b|Boost Software License/i, 'BSL-1.0'],
+    [/\bWTFPL\b/i, 'WTFPL'],
+    [/\bZlib License\b/i, 'Zlib'],
+  ];
+  for (const [pat, name] of fossPatterns) {
+    if (pat.test(text)) {
+      return { licenseName: name, licenseType: 'FOSS', isOpenSource: true };
+    }
+  }
+  return null;
+}
+
+function extractLicenseSectionFromReadme(readme: string): string {
+  const parts: string[] = [];
+  const badgeMatch = readme.match(/shields\.io\/badge\/license[-_]([^)?&\s]+)/i);
+  if (badgeMatch?.[1]) {
+    try {
+      parts.push(decodeURIComponent(badgeMatch[1]).replace(/--/g, '-').replace(/[-_]+/g, ' '));
+    } catch {
+      parts.push(badgeMatch[1]);
+    }
+  }
+  const headingMatch = readme.match(/^#{1,3}\s+licen[cs]e\b[\s\S]{0,600}/im);
+  if (headingMatch?.[0]) {
+    parts.push(headingMatch[0]);
+  }
+  return parts.join('\n');
+}
+
+function detectRepoLicense(
+  rawSpdx: string | undefined,
+  licenseFileText: string,
+  readmeText: string,
+  provider: 'github' | 'gitlab'
+): { licenseName: string; licenseType: LicenseType; isOpenSource: boolean } {
+  const cleaned = rawSpdx?.trim() || '';
+  const isAmbiguous = !cleaned || /^(noassertion|other|unknown)$/i.test(cleaned);
+
+  if (!isAmbiguous) {
+    if (checkIsOpenSourceLicense(cleaned, provider)) {
+      return { licenseName: cleaned, licenseType: 'FOSS', isOpenSource: true };
+    }
+    const parsedFromSpdx = extractLicenseFromText(cleaned);
+    if (parsedFromSpdx) return parsedFromSpdx;
+    return {
+      licenseName: cleaned,
+      licenseType: 'Source-Available',
+      isOpenSource: false,
+    };
+  }
+
+  // Fallback 1: actual LICENSE / COPYING file
+  if (licenseFileText) {
+    const fromFile = extractLicenseFromText(licenseFileText);
+    if (fromFile) return fromFile;
+  }
+
+  // Fallback 2: README license badge or ## License section
+  if (readmeText) {
+    const licSection = extractLicenseSectionFromReadme(readmeText);
+    if (licSection) {
+      const fromReadme = extractLicenseFromText(licSection);
+      if (fromReadme) return fromReadme;
+    }
+  }
+
+  // Public GitHub/GitLab repo without a recognized OSI/FSF license is Source-Available, not closed proprietary
+  return {
+    licenseName: cleaned && !/^noassertion$/i.test(cleaned) ? `${cleaned} (verify LICENSE)` : 'Custom / Unspecified',
+    licenseType: 'Source-Available',
+    isOpenSource: false,
+  };
+}
+
+async function fetchRepoLicenseText(rawBase: string, headers: Record<string, string>): Promise<string> {
+  const candidates = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'COPYING'];
+  for (const file of candidates) {
+    const text = await fetchTextWithTimeout(`${rawBase}/${file}`, headers, 3500);
+    if (text && text.trim().length >= 20) return text;
+  }
+  return '';
 }
 
 function parseMinSdk(gradleText: string): number | undefined {
@@ -846,7 +1036,7 @@ function scoreCandidate(
   md3: { usesJetpackCompose: boolean; elements: string[] },
   features: string[],
   mustHaveFeatures: string,
-  licenseMode: 'strict-foss' | 'include-free-non-foss',
+  licenseMode: LicenseMode,
   minAndroidSdk: number,
   materialType: MaterialType = 'any',
   category = ''
@@ -886,6 +1076,7 @@ function scoreCandidate(
 
   // Distribution & FOSS verification
   if (c.isOpenSource) score += 10;
+  else if (c.licenseType === 'Source-Available') score += 5;
   if (c.apkUrl) score += 10;
   if (c.fdroidUrl) score += 9;
   if (c.minSdk && c.minSdk > 0) score += 4;
@@ -955,6 +1146,8 @@ function buildAppProfile(
   }
   if (candidate.isOpenSource) {
     pros.push(`Open-source (${candidate.licenseSpdx || 'FOSS'}) with public source code`);
+  } else if (candidate.licenseType === 'Source-Available') {
+    pros.push(`Source-available (${candidate.licenseSpdx || 'Custom'}) — public code to inspect or fork`);
   }
   if (candidate.apkUrl) {
     pros.push('Direct APK asset available on latest release');
@@ -1030,8 +1223,14 @@ function buildAppProfile(
       developer: candidate.owner,
       packageName: candidate.packageName || '',
       summary,
-      licenseType: candidate.isOpenSource ? 'FOSS' : 'Free Proprietary',
-      licenseName: candidate.licenseSpdx || (candidate.isOpenSource ? 'Open Source' : 'Unverified'),
+      licenseType: candidate.licenseType,
+      licenseName:
+        candidate.licenseSpdx ||
+        (candidate.licenseType === 'FOSS'
+          ? 'Open Source'
+          : candidate.licenseType === 'Source-Available'
+          ? 'Source-Available'
+          : 'Unverified'),
       isOpenSource: candidate.isOpenSource,
       repoUrl: candidate.repoUrl,
       minAndroidVersion: sdkToAndroidLabel(minSdk),
@@ -1130,10 +1329,21 @@ async function enrichGitHubRepo(repo: GitHubRepoItem): Promise<LiveCandidate> {
   const apkAsset = latestRelease?.assets?.find(
     (a) => typeof a.name === 'string' && /\.apk$/i.test(a.name) && isSafeHttpUrl(a.browser_download_url)
   );
-  const licenseSpdx =
+  const rawGitHubLicense =
     repo.license?.spdx_id && repo.license.spdx_id !== 'NOASSERTION'
       ? repo.license.spdx_id
       : repo.license?.name || undefined;
+  const needsLicenseFetch =
+    !rawGitHubLicense || /^(noassertion|other|unknown)$/i.test(rawGitHubLicense.trim());
+  const licenseFileText = needsLicenseFetch
+    ? await fetchRepoLicenseText(rawBase, GITHUB_HEADERS)
+    : '';
+  const detectedLicense = detectRepoLicense(
+    rawGitHubLicense,
+    licenseFileText,
+    readmeText || '',
+    'github'
+  );
 
   const candidate: LiveCandidate = {
     provider: 'github',
@@ -1151,8 +1361,9 @@ async function enrichGitHubRepo(repo: GitHubRepoItem): Promise<LiveCandidate> {
     latestVersion: latestRelease?.tag_name || undefined,
     lastUpdated: formatMonthYear(latestRelease?.published_at || repo.pushed_at || repo.updated_at),
     pushedAt: latestRelease?.published_at || repo.pushed_at || repo.updated_at,
-    licenseSpdx,
-    isOpenSource: checkIsOpenSourceLicense(licenseSpdx, 'github'),
+    licenseSpdx: detectedLicense.licenseName,
+    licenseType: detectedLicense.licenseType,
+    isOpenSource: detectedLicense.isOpenSource,
     stars: repo.stargazers_count ?? 0,
     archived: Boolean(repo.archived),
     topics: repo.topics ?? [],
@@ -1203,7 +1414,7 @@ app.post('/api/ai-suggest', async (req, res) => {
         'For category, output a short 1-3 word Android app category (e.g. "Music Player", "Weather", "File Manager", "Notes"). ' +
         'For materialType, pick "material-3-expressive" when expressive motion/wavy indicators/floating toolbars/MD3E are requested, ' +
         '"material-you" when Monet/dynamic color/wallpaper themes are requested, "material-3" when general M3/Compose is requested, or "any" otherwise. ' +
-        'For licenseMode, default to "strict-foss" unless the user asks for closed-source/proprietary/Play Store apps ("include-free-non-foss"). ' +
+        'For licenseMode, default to "strict-foss" unless the user asks for source-available/non-commercial repos ("include-source-available") or closed-source/proprietary/Play Store apps ("include-free-non-foss"). ' +
         'For minAndroidSdk, return the Android API level matching the user device (21=5.0, 23=6.0, 24=7.0, 26=8.0, 28=9.0, 29=10, 30=11, 31=12, 33=13, 34=14, 35=15) or 0 for any Android version. ' +
         'Keep mustHaveFeatures as a short comma-separated string (max 4 items) or empty string. ' +
         'Keep rationale to one crisp, plain sentence explaining the chosen filters.',
@@ -1224,7 +1435,7 @@ app.post('/api/ai-suggest', async (req, res) => {
             },
             licenseMode: {
               type: 'string',
-              enum: ['strict-foss', 'include-free-non-foss'],
+              enum: ['strict-foss', 'include-source-available', 'include-free-non-foss'],
             },
             minAndroidSdk: { type: 'integer' },
             mustHaveFeatures: { type: 'string' },
@@ -1258,8 +1469,7 @@ app.post('/api/ai-suggest', async (req, res) => {
           ? parsed.category.trim().slice(0, 80)
           : 'Weather',
       materialType: parseMaterialType(parsed.materialType),
-      licenseMode:
-        parsed.licenseMode === 'include-free-non-foss' ? 'include-free-non-foss' : 'strict-foss',
+      licenseMode: parseLicenseMode(parsed.licenseMode),
       minAndroidSdk,
       mustHaveFeatures:
         typeof parsed.mustHaveFeatures === 'string'
@@ -1303,7 +1513,7 @@ interface GoogleGroundedDiscovery {
 async function searchAppsWithGoogleGrounding(params: {
   category: string;
   materialType: MaterialType;
-  licenseMode: 'strict-foss' | 'include-free-non-foss';
+  licenseMode: LicenseMode;
   minAndroidSdk: number;
   mustHaveFeatures: string;
 }): Promise<GoogleGroundedDiscovery> {
@@ -1324,7 +1534,9 @@ async function searchAppsWithGoogleGrounding(params: {
   const licenseDesc =
     params.licenseMode === 'strict-foss'
       ? 'strictly open-source (FOSS) apps hosted on GitHub, GitLab, F-Droid, or IzzyOnDroid'
-      : 'FOSS or free ad-free zero-tracker apps on GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play Store';
+      : params.licenseMode === 'include-source-available'
+      ? 'FOSS or source-available public-repository apps hosted on GitHub, GitLab, F-Droid, or IzzyOnDroid (no closed-source proprietary apps)'
+      : 'FOSS, source-available, or free ad-free zero-tracker apps on GitHub, GitLab, F-Droid, IzzyOnDroid, or Google Play Store';
 
   const androidDesc =
     params.minAndroidSdk > 0
@@ -1529,8 +1741,7 @@ function computePersonalizationBonus(
 app.post('/api/research', async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const category = typeof body.category === 'string' ? body.category.trim().slice(0, 120) : '';
-  const licenseMode: 'strict-foss' | 'include-free-non-foss' =
-    body.licenseMode === 'include-free-non-foss' ? 'include-free-non-foss' : 'strict-foss';
+  const licenseMode = parseLicenseMode(body.licenseMode);
   const materialType = parseMaterialType(body.materialType);
   const minAndroidSdk = parseMinAndroidSdk(body);
   const mustHaveFeatures: string =
@@ -1609,7 +1820,11 @@ app.post('/api/research', async (req, res) => {
       category,
       'android',
       materialType === 'any' ? 'material 3' : materialType.replace(/-/g, ' '),
-      licenseMode === 'strict-foss' ? 'FOSS' : 'free ad-free',
+      licenseMode === 'strict-foss'
+        ? 'FOSS'
+        : licenseMode === 'include-source-available'
+        ? 'FOSS OR source-available github'
+        : 'free ad-free',
       cleanMust,
     ]
       .filter(Boolean)
@@ -1752,6 +1967,7 @@ app.post('/api/research', async (req, res) => {
         packageName: pkg,
         licenseSpdx: 'FOSS (F-Droid)',
         isOpenSource: true,
+        licenseType: 'FOSS',
         stars: 0,
         archived: false,
         topics: ['f-droid', 'foss'],
@@ -1829,9 +2045,11 @@ app.post('/api/research', async (req, res) => {
     const scoredPassing: Array<{ candidate: LiveCandidate; score: number }> = [];
 
     for (const c of candidates) {
-      if (licenseMode === 'strict-foss' && !c.isOpenSource) {
+      if (!passesLicenseMode(c.licenseType, licenseMode)) {
+        const modeLabel =
+          licenseMode === 'strict-foss' ? 'Strict FOSS Only' : 'FOSS + Source-Available';
         excludedNotes.push(
-          `${c.displayName} excluded (${c.licenseSpdx || 'no verified OSI/FSF license'} — Strict FOSS Only).`
+          `${c.displayName} excluded (${c.licenseType}: ${c.licenseSpdx || 'unverified'} — ${modeLabel}).`
         );
         continue;
       }
@@ -2228,11 +2446,22 @@ async function resolveGitHubOrGitLabCandidate(
   }
 
   const latestRel = releasesRes.data?.[0];
-  const licenseSpdx = proj.license?.name || proj.license?.key || undefined;
+  const rawGitLabLicense = proj.license?.name || proj.license?.key || undefined;
 
   const rawBase = `https://gitlab.com/${proj.path_with_namespace || pathSlug}/-/raw/${
     proj.default_branch || 'main'
   }`;
+  const needsLicenseFetch =
+    !rawGitLabLicense || /^(noassertion|other|unknown)$/i.test(rawGitLabLicense.trim());
+  const licenseFileText = needsLicenseFetch
+    ? await fetchRepoLicenseText(rawBase, DEFAULT_HEADERS)
+    : '';
+  const detectedLicense = detectRepoLicense(
+    rawGitLabLicense,
+    licenseFileText,
+    readmeText || '',
+    'gitlab'
+  );
 
   const candidate: LiveCandidate = {
     provider: 'gitlab',
@@ -2249,8 +2478,9 @@ async function resolveGitHubOrGitLabCandidate(
     latestVersion: latestRel?.tag_name || undefined,
     lastUpdated: formatMonthYear(latestRel?.released_at || proj.last_activity_at),
     pushedAt: latestRel?.released_at || proj.last_activity_at,
-    licenseSpdx,
-    isOpenSource: checkIsOpenSourceLicense(licenseSpdx, 'gitlab'),
+    licenseSpdx: detectedLicense.licenseName,
+    licenseType: detectedLicense.licenseType,
+    isOpenSource: detectedLicense.isOpenSource,
     stars: proj.star_count ?? 0,
     archived: Boolean(proj.archived),
     topics: proj.topics ?? [],
@@ -2357,6 +2587,7 @@ async function resolveFDroidCandidate(
     latestVersion,
     lastUpdated: 'F-Droid',
     licenseSpdx,
+    licenseType: 'FOSS',
     isOpenSource: true,
     stars: 0,
     archived: false,
@@ -2453,6 +2684,7 @@ async function resolvePlayStoreCandidate(
     latestVersion: 'Play Store latest',
     lastUpdated: updatedMatch?.[1] || 'Google Play',
     licenseSpdx: 'Proprietary (Play Store)',
+    licenseType: 'Free Proprietary',
     isOpenSource: false,
     stars: 0,
     archived: false,
@@ -2471,7 +2703,7 @@ async function resolvePlayStoreCandidate(
 function estimateExistingAppScore(
   raw: Record<string, unknown>,
   mustHaveFeatures: string,
-  licenseMode: 'strict-foss' | 'include-free-non-foss',
+  licenseMode: LicenseMode,
   minAndroidSdk: number,
   materialType: MaterialType = 'any'
 ): number {
@@ -2484,6 +2716,7 @@ function estimateExistingAppScore(
   const summary = String(raw.summary || '').toLowerCase();
   const minSdk = typeof raw.minSdk === 'number' ? raw.minSdk : 0;
   const isFoss = raw.licenseType === 'FOSS' || raw.isOpenSource === true;
+  const isSourceAvailable = raw.licenseType === 'Source-Available';
 
   if (/expressive/.test(joinedMd3)) score += materialType === 'material-3-expressive' ? 52 : 32;
   if (/dynamic colou?r|monet/.test(joinedMd3)) score += materialType === 'material-you' ? 42 : 18;
@@ -2497,6 +2730,7 @@ function estimateExistingAppScore(
   score += Math.min(features.length * 3, 18);
   score += 18; // baseline adoption parity when star count is absent on stored cards
   if (isFoss) score += 10;
+  else if (isSourceAvailable) score += 5;
   if (licenseMode === 'strict-foss' && isFoss) score += 5;
   if (minAndroidSdk > 0 && minSdk > 0 && minSdk <= minAndroidSdk) score += 8;
   if (minSdk > 0) score += 4;
@@ -2520,8 +2754,7 @@ app.post('/api/evaluate-repo', async (req, res) => {
   const rawRepoUrl = typeof body.repoUrl === 'string' ? body.repoUrl.trim().slice(0, 300) : '';
   const query = body.query && typeof body.query === 'object' ? (body.query as Record<string, unknown>) : {};
   const category = typeof query.category === 'string' ? query.category.trim().slice(0, 120) : 'Android';
-  const licenseMode: 'strict-foss' | 'include-free-non-foss' =
-    query.licenseMode === 'include-free-non-foss' ? 'include-free-non-foss' : 'strict-foss';
+  const licenseMode = parseLicenseMode(query.licenseMode);
   const materialType = parseMaterialType(query.materialType);
   const minAndroidSdk = parseMinAndroidSdk(query);
   const mustHaveFeatures =
@@ -2590,9 +2823,9 @@ app.post('/api/evaluate-repo', async (req, res) => {
     );
 
     const filterViolations: string[] = [];
-    if (licenseMode === 'strict-foss' && !candidate.isOpenSource) {
+    if (!passesLicenseMode(candidate.licenseType, licenseMode)) {
       filterViolations.push(
-        `License "${candidate.licenseSpdx || 'Unspecified'}" is not verified as an OSI/FSF FOSS license.`
+        `License "${candidate.licenseSpdx || 'Unspecified'}" (${candidate.licenseType}) does not match your current license filter.`
       );
     }
     if (minAndroidSdk > 0 && typeof candidate.minSdk === 'number' && candidate.minSdk > minAndroidSdk) {
